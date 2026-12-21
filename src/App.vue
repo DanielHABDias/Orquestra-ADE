@@ -67,6 +67,11 @@ let captureTimer: ReturnType<typeof setTimeout> | undefined;
 const canNavigate = computed(
   () => !!current.value && !busy.value && !profileWorking.value && mediaState.value === "idle",
 );
+const sidebarGroups = computed(() => [
+  { id: "atlas", label: "Assistente principal", profiles: profiles.value.filter((profile) => profile.id === PRINCIPAL_ID) },
+  { id: "agents", label: "Agentes", profiles: agents.value },
+]);
+const openAgentMenu = ref<string>();
 const hasMessages = computed(() => messages.value.length > 0);
 const canSend = computed(
   () =>
@@ -210,6 +215,7 @@ function onScroll() {
 }
 async function chooseAgent(id: string) {
   if (!canNavigate.value) return;
+  openAgentMenu.value = undefined;
   profileError.value = "";
   if (selectedId.value !== id) {
     follow.value = true;
@@ -224,13 +230,34 @@ async function chooseAgent(id: string) {
   agentsOpen.value = false;
 }
 
+function closeAgentMenu(event: KeyboardEvent) {
+  if (!openAgentMenu.value) return;
+  openAgentMenu.value = undefined;
+  const row = event.currentTarget as HTMLElement;
+  row.querySelector<HTMLButtonElement>(".agent-more")?.focus();
+}
+
+function leaveAgentRow(event: FocusEvent) {
+  const row = event.currentTarget as HTMLElement;
+  if (!row.contains(event.relatedTarget as Node | null)) openAgentMenu.value = undefined;
+}
+
+function showSettings() {
+  openAgentMenu.value = undefined;
+  agentsOpen.value = false;
+  profileOpen.value = false;
+  settingsOpen.value = true;
+}
+
 function openAgents() {
+  openAgentMenu.value = undefined;
   settingsOpen.value = false;
   profileOpen.value = false;
   agentsOpen.value = true;
 }
 async function editProfile(profile?: AgentProfile) {
   if (!canNavigate.value) return;
+  openAgentMenu.value = undefined;
   profileError.value = "";
   editing.value = profile
     ? JSON.parse(JSON.stringify(profile))
@@ -373,28 +400,86 @@ watch(
         <img class="app-logo" :src="logo" alt="Orquestra ADE" />
         <span class="brand-name" aria-hidden="true">orquestra<span>ADE</span></span>
       </div>
-      <nav class="primary-navigation" aria-label="Navegação principal">
-        <button
-          class="nav-item atlas-nav"
-          :aria-current="!agentsOpen && selectedId === PRINCIPAL_ID ? 'page' : undefined"
-          :disabled="!canNavigate"
-          @click="chooseAgent(PRINCIPAL_ID)"
-        >
-          <Icon name="spark" /> Atlas
-        </button>
-        <button
-          class="nav-item agents-nav"
-          :aria-current="agentsOpen || selectedId !== PRINCIPAL_ID ? 'page' : undefined"
-          :disabled="!canNavigate"
-          @click="openAgents"
-        >
-          <Icon name="users" /> Agentes
-        </button>
+      <nav class="primary-navigation" aria-label="Assistentes e agentes">
+        <section v-for="group in sidebarGroups" :key="group.id" class="sidebar-group" :aria-labelledby="'sidebar-' + group.id">
+          <div class="sidebar-group-heading">
+            <h2 :id="'sidebar-' + group.id">{{ group.label }}</h2>
+            <button
+              v-if="group.id === 'agents'"
+              class="icon-button add-agent"
+              type="button"
+              aria-label="Adicionar agente"
+              title="Adicionar agente"
+              :disabled="!canNavigate || !desktop"
+              @click="editProfile()"
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+          <ul v-if="group.profiles.length" class="sidebar-roster">
+            <li
+              v-for="agent in group.profiles"
+              :key="agent.id"
+              class="sidebar-agent"
+              :class="{ 'is-current': conversationOpen && selectedId === agent.id }"
+              @focusout="leaveAgentRow"
+              @keydown.esc.stop="closeAgentMenu"
+            >
+              <div class="sidebar-agent-row">
+                <button
+                  class="sidebar-agent-link"
+                  :class="{ 'atlas-nav': agent.id === PRINCIPAL_ID }"
+                  :aria-current="conversationOpen && selectedId === agent.id ? 'page' : undefined"
+                  :disabled="!canNavigate"
+                  @click="chooseAgent(agent.id)"
+                >
+                  <Avatar :avatar="agent.avatar" aria-hidden="true" />
+                  <span class="sidebar-agent-label">
+                    <strong>{{ agent.name }}</strong>
+                    <small v-if="agent.specialty">{{ agent.specialty }}</small>
+                  </span>
+                </button>
+                <button
+                  class="icon-button agent-more"
+                  type="button"
+                  :aria-label="'Opções de ' + agent.name"
+                  :aria-expanded="openAgentMenu === agent.id"
+                  :aria-controls="'agent-options-' + agent.id"
+                  :disabled="!canNavigate"
+                  @click="openAgentMenu = openAgentMenu === agent.id ? undefined : agent.id"
+                >
+                  <Icon name="ellipsis" />
+                </button>
+              </div>
+              <div v-show="openAgentMenu === agent.id" :id="'agent-options-' + agent.id" class="sidebar-agent-options">
+                <button class="nav-item" :disabled="!canNavigate" @click="editProfile(agent)">
+                  Editar perfil
+                </button>
+              </div>
+            </li>
+          </ul>
+          <button v-if="group.id === 'agents' && group.profiles.length" class="nav-item agents-nav" :disabled="!canNavigate" @click="openAgents">
+            Ver todos
+          </button>
+        </section>
       </nav>
+      <footer class="sidebar-bottom">
+        <button
+          class="nav-item settings-button"
+          :aria-current="settingsOpen && !profileOpen ? 'page' : undefined"
+          :disabled="!canNavigate"
+          @click="showSettings"
+        >
+          <Icon name="settings" /> Configurações
+        </button>
+      </footer>
     </aside>
     <main class="main">
       <header v-if="conversationOpen" class="topbar">
-        <span class="topbar-title">{{ current?.name ?? "Atlas" }}</span>
+        <span class="conversation-identity">
+          <Avatar v-if="current" :avatar="current.avatar" aria-hidden="true" />
+          <span class="topbar-title">{{ current?.name ?? "Atlas" }}</span>
+        </span>
         <div class="conversation-actions">
           <select
             v-if="current && selectedId !== PRINCIPAL_ID && current.connection === 'local'"
@@ -407,9 +492,7 @@ watch(
             <option v-if="!localModels.includes(current.model)" :value="current.model">{{ current.model }}</option>
             <option v-for="model in localModels" :key="model" :value="model">{{ model }}</option>
           </select>
-          <button class="quiet-button settings-button" :disabled="!canNavigate" @click="settingsOpen = true">
-            Configurações
-          </button>
+
         </div>
       </header>
       <section v-if="agentsOpen && !profileOpen" class="agent-directory" aria-labelledby="agents-title">
