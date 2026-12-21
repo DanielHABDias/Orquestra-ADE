@@ -8,6 +8,8 @@ export interface Permissions {
 export interface AgentProfile {
   id: string;
   name: string;
+  specialty: string;
+  description: string;
   avatar: string;
   instructions: string;
   connection: "mock" | "local" | "claude" | "codex" | "opencode";
@@ -44,6 +46,7 @@ export interface RunRequest {
   sessionId: string;
   messageId: string;
   prompt: string;
+  attachment?: string;
   engine?: "mock" | "local";
   agentId?: string;
 }

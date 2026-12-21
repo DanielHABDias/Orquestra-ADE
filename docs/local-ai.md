@@ -35,3 +35,23 @@ O encoder não é o modelo de conversa. Trocar o modelo de conversa ou nome/avat
 ## Verificação real
 
 O smoke nativo exercita personalização, criação de agente, persistência após reiniciar, isolamento de memória, arquivo de teste lido por uma ferramenta real, lembrança recuperada por significado, confirmação antes de abrir aplicativo, delegação local e pesquisa/leitura de internet. Ele usa uma experiência temporária separada do banco pessoal. Veja `work/smoke-agents/report.json` após executar o teste.
+
+
+## Anexos e ditado
+
+O seletor de arquivos autoriza somente o anexo escolhido no turno. A conversa
+local lê TXT, MD, CSV, JSON e LOG em UTF-8, extrai texto das primeiras cinco
+páginas de PDF com `pdftotext` e extrai texto de PNG e JPEG com Tesseract
+(`por+eng`). O limite é 4 MB por arquivo e 5.000 caracteres extraídos. A
+extração OCR não descreve elementos visuais. O app guarda o nome do anexo no
+histórico e processa o texto no modelo local com ferramentas desabilitadas
+nesse turno.
+
+O ditado usa FFmpeg, a entrada padrão PulseAudio ou PipeWire e o modelo
+multilíngue Faster Whisper. Na pasta de instalação do usuário
+(`$XDG_DATA_HOME/orquestra-ade`, ou `~/.local/share/orquestra-ade`), coloque um
+ambiente Python em `speech-venv` com `faster-whisper==1.2.1` e o modelo
+CTranslate2 em `speech-model`. O diretório do modelo deve conter
+`model.bin`, configuração e tokenizer. O app abre o microfone ao clicar em
+Gravar áudio e devolve texto editável ao parar, ou ao atingir 60 segundos.
+O áudio temporário é local e a inferência usa os pesos já presentes.

@@ -1,6 +1,7 @@
 mod delegate;
 mod embedding;
 mod local;
+mod media;
 mod memory;
 mod profile;
 mod runtime;
@@ -43,6 +44,13 @@ async fn start_run(
     }
     if request.engine == "local" && profile.connection != "local" {
         return Err(format!("A conexão {} ainda não está integrada. A configuração foi salva; nenhum outro modelo será usado no lugar.",profile.connection));
+    }
+    if let Some(attachment) = &request.attachment {
+        if request.engine != "local" || attachment.chars().count() > 5000 {
+            return Err(
+                "Anexos de até 5.000 caracteres de texto são processados no modo local.".into(),
+            );
+        }
     }
     let prompt = request.prompt.clone();
     let session = request.session_id.clone();
@@ -187,10 +195,36 @@ async fn run_tool(
     tools::execute(profile, name, args, scoped).await
 }
 
+#[tauri::command]
+async fn extract_attachment(name: String, bytes: Vec<u8>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || media::extract(name, bytes))
+        .await
+        .map_err(|_| "Leitura interrompida.")?
+}
+
+#[tauri::command]
+fn start_recording(recorder: State<'_, media::Recorder>) -> Result<(), String> {
+    recorder.start()
+}
+
+#[tauri::command]
+fn cancel_recording(recorder: State<'_, media::Recorder>) {
+    recorder.cancel();
+}
+
+#[tauri::command]
+async fn transcribe_recording(recorder: State<'_, media::Recorder>) -> Result<String, String> {
+    let audio = recorder.finish()?;
+    tauri::async_runtime::spawn_blocking(move || media::transcribe(audio))
+        .await
+        .map_err(|_| "Transcrição interrompida.")?
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(RunManager::default())
         .manage(ToolService::default())
+        .manage(media::Recorder::default())
         .setup(|app| {
             let directory = std::env::var_os("ORQUESTRA_DATA_DIR")
                 .map(std::path::PathBuf::from)
@@ -214,11 +248,16 @@ pub fn run() {
             embedding_status,
             index_memory,
             answer_tool,
-            run_tool
+            run_tool,
+            extract_attachment,
+            start_recording,
+            cancel_recording,
+            transcribe_recording
         ])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<RunManager>().cancel_all();
+                window.state::<media::Recorder>().cancel();
             }
         })
         .run(tauri::generate_context!())

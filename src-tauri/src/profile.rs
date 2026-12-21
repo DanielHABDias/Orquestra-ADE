@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const PRINCIPAL_ID: &str = "sol"; // Stable storage identity: changing the display name never changes memory.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Permissions {
     pub files: bool,
@@ -10,11 +10,27 @@ pub struct Permissions {
     pub screen: bool,
     pub folders: Vec<String>,
 }
+impl Default for Permissions {
+    fn default() -> Self {
+        Self {
+            files: false,
+            internet: true,
+            applications: true,
+            screen: false,
+            folders: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentProfile {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub specialty: String,
+    #[serde(default)]
+    pub description: String,
     pub avatar: String,
     pub instructions: String,
     pub connection: String,
@@ -25,8 +41,15 @@ pub struct AgentProfile {
 }
 impl AgentProfile {
     pub fn principal() -> Self {
-        Self{id:PRINCIPAL_ID.into(),name:"Atlas".into(),avatar:"ceramic".into(),instructions:"Ajude a organizar o trabalho e a coordenar agentes. Responda em português brasileiro, com clareza e objetividade.".into(),connection:"local".into(),model:"orquestra-local".into(),permissions:Permissions::default(),skill_ids:vec![]}
+        Self{id:PRINCIPAL_ID.into(),name:"Atlas".into(),specialty:String::new(),description:String::new(),avatar:"ceramic".into(),instructions:"Ajude a organizar o trabalho e a coordenar agentes. Responda em português brasileiro, com clareza e objetividade.".into(),connection:"local".into(),model:"orquestra-local".into(),permissions:Permissions::default(),skill_ids:vec![]}
     }
+    pub fn instruction_document(&self) -> String {
+        format!(
+            "# {}\n\nEspecialidade: {}\nDescrição: {}\n\n{}",
+            self.name, self.specialty, self.description, self.instructions
+        )
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.id.is_empty()
             || self.id.len() > 128
@@ -36,6 +59,8 @@ impl AgentProfile {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-')
             || self.name.trim().is_empty()
             || self.name.chars().count() > 40
+            || self.specialty.chars().count() > 80
+            || self.description.chars().count() > 600
             || self.instructions.chars().count() > 8000
             || (self.connection != "mock" && self.model.trim().is_empty())
             || self.model.len() > 200

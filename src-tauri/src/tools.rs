@@ -344,6 +344,9 @@ mod tests {
         p.permissions.folders = vec![env!("CARGO_MANIFEST_DIR").into()];
         assert!(permitted_path(&p, env!("CARGO_MANIFEST_DIR")).is_ok());
         assert!(permitted_path(&p, "/etc/passwd").is_err());
+        assert!(allowed(&p, "open_application"));
+        assert!(approval_required("open_application"));
+        p.permissions.applications = false;
         assert!(!allowed(&p, "open_application"));
         assert!(!public_ip("127.0.0.1".parse().unwrap()));
         assert!(!public_ip("::ffff:127.0.0.1".parse().unwrap()));

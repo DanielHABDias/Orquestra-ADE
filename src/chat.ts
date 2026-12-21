@@ -13,9 +13,7 @@ import {
 } from "./domain";
 export function useChat() {
   const profiles = ref<AgentProfile[]>([]);
-  const selectedId = ref(
-    localStorage.getItem("orquestra-agent") ?? PRINCIPAL_ID,
-  );
+  const selectedId = ref(PRINCIPAL_ID);
   const current = computed(() =>
     profiles.value.find((a) => a.id === selectedId.value),
   );
@@ -34,6 +32,7 @@ export function useChat() {
   const desktop = isTauri();
   const engine = ref<"mock" | "local">("local");
   const localAvailable = ref(false);
+  const localModels = ref<string[]>([]);
   const probing = ref(false);
   const embedding = ref<EmbeddingStatus>({
     available: false,
@@ -65,7 +64,6 @@ export function useChat() {
     try {
       const loaded = await invoke<Message[]>("load_thread", { agentId: id });
       selectedId.value = id;
-      localStorage.setItem("orquestra-agent", id);
       messages.value = loaded;
       engine.value =
         profiles.value.find((a) => a.id === id)?.connection === "mock"
@@ -82,10 +80,12 @@ export function useChat() {
     if (!desktop || probing.value) return;
     probing.value = true;
     try {
-      const s = await invoke<{ available: boolean }>("local_status");
+      const s = await invoke<{ available: boolean; models: string[] }>("local_status");
       localAvailable.value = s.available;
+      localModels.value = [...new Set(s.models)];
     } catch {
       localAvailable.value = false;
+      localModels.value = [];
     } finally {
       probing.value = false;
     }
@@ -136,7 +136,7 @@ export function useChat() {
       }
     }
   }
-  async function send(text: string) {
+  async function send(text: string, attachment?: { name: string; text: string }) {
     const prompt = text.trim();
     if (
       !desktop ||
@@ -153,6 +153,7 @@ export function useChat() {
       sessionId: sessionId.value,
       messageId: crypto.randomUUID(),
       prompt,
+      attachment: attachment?.text,
       engine: engine.value,
       agentId: selectedId.value,
     };
@@ -160,7 +161,7 @@ export function useChat() {
       {
         id: crypto.randomUUID(),
         role: "user",
-        text: prompt,
+        text: attachment ? `${prompt}\n📎 ${attachment.name}` : prompt,
         status: "completed",
         tools: [],
       },
@@ -277,9 +278,7 @@ export function useChat() {
     if (!desktop) return;
     try {
       profiles.value = await invoke<AgentProfile[]>("list_profiles");
-      if (!profiles.value.some((a) => a.id === selectedId.value))
-        selectedId.value = PRINCIPAL_ID;
-      await selectAgent(selectedId.value);
+      await selectAgent(PRINCIPAL_ID);
       void probeLocal();
     } catch (cause) {
       error.value = String(cause);
@@ -309,6 +308,7 @@ export function useChat() {
     desktop,
     engine,
     localAvailable,
+    localModels,
     probing,
     embedding,
     indexing,

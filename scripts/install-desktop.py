@@ -27,7 +27,7 @@ def main():
     launcher = install / 'launch-desktop.py'
     shutil.copy2(repo / 'scripts/launch-desktop.py', launcher)
     launcher.chmod(493)
-    icon = install / 'icon-orange.png'
+    icon = install / 'icon-orange-rounded.png'
     shutil.copy2(repo / 'src-tauri/icons/128x128@2x.png', icon)
     theme = data / 'icons/hicolor/256x256/apps'
     theme.mkdir(parents=True, exist_ok=True)

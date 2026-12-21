@@ -14,6 +14,8 @@ pub struct RunRequest {
     pub message_id: String,
     pub prompt: String,
     #[serde(default)]
+    pub attachment: Option<String>,
+    #[serde(default)]
     pub engine: String,
     #[serde(default = "default_agent")]
     pub agent_id: String,
@@ -195,6 +197,7 @@ mod tests {
             session_id: "session-1".into(),
             message_id: "message-1".into(),
             prompt: "Olá 🌞".into(),
+            attachment: None,
             engine: "mock".into(),
             agent_id: "sol".into(),
         }

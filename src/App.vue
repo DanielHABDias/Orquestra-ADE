@@ -5,7 +5,7 @@ import { useChat } from "./chat";
 import { PRINCIPAL_ID, avatarChoices, type AgentProfile } from "./domain";
 import Avatar from "./Avatar.vue";
 import Icon from "./Icon.vue";
-import logo from "./assets/orquestra-logo.png";
+import logo from "./assets/app-icon-rounded.svg";
 const {
   profiles,
   selectedId,
@@ -14,7 +14,6 @@ const {
   memories,
   generating,
   busy,
-  saving,
   stopping,
   loading,
   error,
@@ -25,6 +24,7 @@ const {
   desktop,
   engine,
   localAvailable,
+  localModels,
   probing,
   embedding,
   indexing,
@@ -45,36 +45,38 @@ const composer = ref<HTMLTextAreaElement>(),
   thread = ref<HTMLElement>(),
   memoryDialog = ref<HTMLDialogElement>(),
   engineDialog = ref<HTMLDialogElement>(),
-  profileDialog = ref<HTMLDialogElement>(),
+  profileOptions = ref<HTMLDetailsElement>(),
   toolsDialog = ref<HTMLDialogElement>();
 const editing = ref<AgentProfile | null>(null),
   folderDraft = ref(""),
   skillDraft = ref("");
-const collapsed = ref(false),
+const agentsOpen = ref(false),
+  settingsOpen = ref(false),
+  profileOpen = ref(false),
   dark = ref(localStorage.getItem("orquestra-theme") === "dark"),
   follow = ref(true);
-const mainProfile = computed(() =>
-  profiles.value.find((a) => a.id === PRINCIPAL_ID),
-);
 const agents = computed(() =>
   profiles.value.filter((a) => a.id !== PRINCIPAL_ID),
+);
+const conversationOpen = computed(() => !agentsOpen.value && !settingsOpen.value && !profileOpen.value);
+const attachmentPicker = ref<HTMLInputElement>();
+const attachment = ref<{name: string; text: string}>();
+const mediaState = ref<"idle" | "reading" | "starting" | "recording" | "transcribing">("idle");
+const mediaError = ref("");
+let captureTimer: ReturnType<typeof setTimeout> | undefined;
+const canNavigate = computed(
+  () => !!current.value && !busy.value && !profileWorking.value && mediaState.value === "idle",
 );
 const hasMessages = computed(() => messages.value.length > 0);
 const canSend = computed(
   () =>
     desktop &&
-    !!draft.value.trim() &&
-    !busy.value &&
+    (!!draft.value.trim() || !!attachment.value) &&
+    canNavigate.value &&
+    (!attachment.value || engine.value === "local") &&
     !!current.value &&
     (engine.value === "mock" || current.value.connection === "local") &&
     draft.value.length <= (engine.value === "local" ? 4000 : 8000),
-);
-const engineLabel = computed(() =>
-  engine.value === "mock"
-    ? "Demonstração"
-    : current.value?.connection === "local"
-      ? "Modelo local"
-      : (current.value?.connection ?? "Modelo local"),
 );
 const toolNames: Record<string, string> = {
   list_directory: "Listar uma pasta",
@@ -119,19 +121,82 @@ function toggleTheme() {
   dark.value = !dark.value;
   localStorage.setItem("orquestra-theme", dark.value ? "dark" : "light");
 }
-async function submit(text = draft.value) {
-  if (
-    !text.trim() ||
-    busy.value ||
-    !desktop ||
-    text.length > (engine.value === "local" ? 4000 : 8000)
-  )
-    return;
+async function submit() {
+  if (!canSend.value) return;
   follow.value = true;
-  draft.value = "";
-  await send(text);
+  const prompt = draft.value.trim() || "Leia o anexo e me diga o que ele contém.";
+  if (await send(prompt, attachment.value)) {
+    draft.value = "";
+    attachment.value = undefined;
+    mediaError.value = "";
+  }
   await nextTick();
   composer.value?.focus();
+}
+
+async function attachFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file || !canNavigate.value) return;
+  mediaError.value = "";
+  if (file.size > 4 * 1024 * 1024) {
+    mediaError.value = "Escolha um arquivo ou foto de até 4 MB.";
+    return;
+  }
+  mediaState.value = "reading";
+  try {
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    const text = await invoke<string>("extract_attachment", { name: file.name, bytes });
+    attachment.value = { name: file.name, text };
+  } catch (cause) {
+    mediaError.value = String(cause);
+  } finally {
+    mediaState.value = "idle";
+  }
+}
+
+async function toggleRecording() {
+  mediaError.value = "";
+  if (mediaState.value === "recording") {
+    clearTimeout(captureTimer);
+    mediaState.value = "transcribing";
+    try {
+      const text = await invoke<string>("transcribe_recording");
+      const combined = [draft.value.trim(), text].filter(Boolean).join("\n");
+      const limit = engine.value === "local" ? 4000 : 8000;
+      draft.value = combined.slice(0, limit);
+      if (combined.length > limit)
+        mediaError.value = "A transcrição atingiu o limite da mensagem.";
+    } catch (cause) {
+      mediaError.value = String(cause);
+    } finally {
+      mediaState.value = "idle";
+      await nextTick();
+      composer.value?.focus();
+    }
+  } else if (canNavigate.value) {
+    mediaState.value = "starting";
+    try {
+      await invoke("start_recording");
+      mediaState.value = "recording";
+      captureTimer = setTimeout(() => void toggleRecording(), 60_000);
+    } catch (cause) {
+      mediaError.value = String(cause);
+      mediaState.value = "idle";
+    }
+  }
+}
+
+async function cancelRecording() {
+  clearTimeout(captureTimer);
+  try {
+    await invoke("cancel_recording");
+  } catch (cause) {
+    mediaError.value = String(cause);
+  } finally {
+    mediaState.value = "idle";
+  }
 }
 function keydown(e: KeyboardEvent) {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -144,26 +209,44 @@ function onScroll() {
   if (e) follow.value = e.scrollHeight - e.scrollTop - e.clientHeight < 90;
 }
 async function chooseAgent(id: string) {
-  follow.value = true;
-  draft.value = "";
-  await selectAgent(id);
+  if (!canNavigate.value) return;
+  profileError.value = "";
+  if (selectedId.value !== id) {
+    follow.value = true;
+    await selectAgent(id);
+    if (selectedId.value !== id) return;
+    draft.value = "";
+    attachment.value = undefined;
+    mediaError.value = "";
+  }
+  settingsOpen.value = false;
+  profileOpen.value = false;
+  agentsOpen.value = false;
+}
+
+function openAgents() {
+  settingsOpen.value = false;
+  profileOpen.value = false;
+  agentsOpen.value = true;
 }
 async function editProfile(profile?: AgentProfile) {
-  if (busy.value) return;
+  if (!canNavigate.value) return;
   profileError.value = "";
   editing.value = profile
     ? JSON.parse(JSON.stringify(profile))
     : {
         id: crypto.randomUUID(),
         name: "",
+        specialty: "",
+        description: "",
         avatar: "puff",
         instructions: "",
         connection: "local",
-        model: "orquestra-local",
+        model: localModels.value[0] ?? "orquestra-local",
         permissions: {
           files: false,
-          internet: false,
-          applications: false,
+          internet: true,
+          applications: true,
           screen: false,
           folders: [],
         },
@@ -171,17 +254,28 @@ async function editProfile(profile?: AgentProfile) {
       };
   folderDraft.value = editing.value!.permissions.folders.join("\n");
   skillDraft.value = editing.value!.skillIds.join(", ");
+  profileOpen.value = true;
   await nextTick();
-  profileDialog.value?.showModal();
+  if (profileOptions.value) profileOptions.value.open = false;
   const input = document.getElementById(
     "profile-name",
   ) as HTMLInputElement | null;
   input?.focus();
   input?.select();
 }
+async function changeModel(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const profile = current.value;
+  if (!profile || profile.id === PRINCIPAL_ID || profile.connection !== "local") return;
+  const model = select.value;
+  if (!localModels.value.includes(model) || model === profile.model) return;
+  if (!(await saveProfile({ ...profile, model }))) select.value = profile.model;
+}
 async function submitProfile() {
   if (!editing.value) return;
   editing.value.name = editing.value.name.trim();
+  editing.value.specialty = editing.value.specialty.trim();
+  editing.value.description = editing.value.description.trim();
   editing.value.permissions.folders = folderDraft.value
     .split("\n")
     .map((p) => p.trim())
@@ -190,7 +284,18 @@ async function submitProfile() {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  if (await saveProfile(editing.value)) profileDialog.value?.close();
+  const previousId = selectedId.value;
+  if (await saveProfile(editing.value)) {
+    if (selectedId.value !== previousId) {
+      draft.value = "";
+      attachment.value = undefined;
+    }
+    agentsOpen.value = false;
+    profileOpen.value = false;
+    settingsOpen.value = false;
+    await nextTick();
+    composer.value?.focus();
+  }
 }
 async function customAvatar(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0];
@@ -262,144 +367,74 @@ watch(
 );
 </script>
 <template>
-  <div class="workspace" :class="{ 'sidebar-collapsed': collapsed, dark }">
-    <aside class="sidebar" aria-label="Navegação por agentes">
+  <div class="workspace" :class="{ dark }">
+    <aside class="sidebar">
       <div class="sidebar-brand">
-        <img class="app-logo" :src="logo" alt="Orquestra ADE" /><span
-          class="brand-name"
-          >orquestra<span>ADE</span></span
-        ><button
-          class="icon-button collapse-button"
-          aria-label="Recolher barra lateral"
-          @click="collapsed = true"
-        >
-          <Icon name="panel" />
-        </button>
+        <img class="app-logo" :src="logo" alt="Orquestra ADE" />
+        <span class="brand-name" aria-hidden="true">orquestra<span>ADE</span></span>
       </div>
-      <button
-        class="new-chat new-agent"
-        :disabled="busy || !desktop"
-        @click="editProfile()"
-      >
-        <Icon name="plus" /><span>Criar agente</span><kbd>↗</kbd>
-      </button>
-      <div class="section-label principal-label">SEU ASSISTENTE</div>
-      <button
-        v-if="mainProfile"
-        class="assistant-card principal-card"
-        :class="{ selected: selectedId === PRINCIPAL_ID }"
-        :disabled="busy"
-        @click="chooseAgent(PRINCIPAL_ID)"
-      >
-        <Avatar :avatar="mainProfile.avatar" :name="mainProfile.name" /><span
-          ><strong>{{ mainProfile.name }}</strong
-          ><small>Assistente principal · gratuito</small></span
-        ><Icon v-if="selectedId === PRINCIPAL_ID" name="check" />
-      </button>
-      <div class="agent-section">
-        <div class="section-label">
-          SEUS AGENTES <span>{{ agents.length }}</span>
-        </div>
-        <div v-if="!agents.length" class="history-empty">
-          Um personagem para cada tarefa.<br />Crie o primeiro do seu time.
-        </div>
+      <nav class="primary-navigation" aria-label="Navegação principal">
         <button
-          v-for="agent in agents"
-          :key="agent.id"
-          class="agent-card"
-          :class="{ selected: selectedId === agent.id }"
-          :disabled="busy"
-          @click="chooseAgent(agent.id)"
+          class="nav-item atlas-nav"
+          :aria-current="!agentsOpen && selectedId === PRINCIPAL_ID ? 'page' : undefined"
+          :disabled="!canNavigate"
+          @click="chooseAgent(PRINCIPAL_ID)"
         >
-          <Avatar :avatar="agent.avatar" :name="agent.name" /><span
-            ><strong>{{ agent.name }}</strong
-            ><small
-              >{{ agent.connection === "local" ? "Local" : agent.connection }} ·
-              {{ agent.model }}</small
-            ></span
-          >
+          <Icon name="spark" /> Atlas
         </button>
-      </div>
-      <nav class="navigation agent-navigation">
-        <button class="nav-item memory-nav" @click="memoryDialog?.showModal()">
-          <Icon name="brain" /><span
-            >Memória de {{ current?.name ?? "seu assistente" }}</span
-          ><small>{{ memories.length }}</small></button
-        ><button class="nav-item tools-nav" @click="toolsDialog?.showModal()">
-          <Icon name="cpu" /><span>Ferramentas</span></button
-        ><button
-          class="nav-item profile-nav"
-          :disabled="busy || !current"
-          @click="editProfile(current)"
+        <button
+          class="nav-item agents-nav"
+          :aria-current="agentsOpen || selectedId !== PRINCIPAL_ID ? 'page' : undefined"
+          :disabled="!canNavigate"
+          @click="openAgents"
         >
-          <Icon name="users" /><span
-            >Personalizar
-            {{ selectedId === PRINCIPAL_ID ? "assistente" : "agente" }}</span
-          >
+          <Icon name="users" /> Agentes
         </button>
       </nav>
-      <div class="sidebar-footer">
-        <button class="runtime-card" @click="engineDialog?.showModal()">
-          <span class="runtime-icon"><Icon name="cpu" /></span
-          ><span
-            ><strong>{{
-              engine === "mock"
-                ? "Demonstração"
-                : current?.connection === "local"
-                  ? "Inteligência no seu computador"
-                  : "Conexão do agente"
-            }}</strong
-            ><small>{{ engineLabel }} · memória independente</small></span
-          ><Icon name="chevron" />
-        </button>
-        <div class="footer-meta">
-          <span><Icon name="lock" /> A sua experiência, só sua</span
-          ><button
-            class="icon-button theme-button"
-            :aria-label="dark ? 'Usar tema claro' : 'Usar tema escuro'"
-            @click="toggleTheme"
-          >
-            <Icon :name="dark ? 'sun' : 'moon'" />
-          </button>
-        </div>
-      </div>
     </aside>
     <main class="main">
-      <header class="topbar">
-        <div class="topbar-left">
-          <button
-            v-if="collapsed"
-            class="icon-button"
-            aria-label="Expandir barra lateral"
-            @click="collapsed = false"
+      <header v-if="conversationOpen" class="topbar">
+        <span class="topbar-title">{{ current?.name ?? "Atlas" }}</span>
+        <div class="conversation-actions">
+          <select
+            v-if="current && selectedId !== PRINCIPAL_ID && current.connection === 'local'"
+            class="agent-model"
+            aria-label="Modelo do agente"
+            :value="current.model"
+            :disabled="busy || profileWorking || mediaState !== 'idle' || !localModels.some((model) => model !== current?.model)"
+            @change="changeModel"
           >
-            <Icon name="panel" /></button
-          ><span class="topbar-title">{{
-            current?.name ?? "Orquestra ADE"
-          }}</span
-          ><span class="topbar-subtitle">{{
-            selectedId === PRINCIPAL_ID
-              ? "Seu assistente. A mesma memória."
-              : "Um agente. Uma especialidade."
-          }}</span>
-        </div>
-        <div class="topbar-actions">
-          <button class="memory-shortcut" @click="memoryDialog?.showModal()">
-            <Icon name="brain" /><span>{{
-              embedding.available ? "Memória semântica" : "Memória local"
-            }}</span
-            ><i></i></button
-          ><button
-            class="icon-button edit-profile"
-            :disabled="busy || !current"
-            aria-label="Personalizar perfil"
-            @click="editProfile(current)"
-          >
-            <Icon name="users" />
+            <option v-if="!localModels.includes(current.model)" :value="current.model">{{ current.model }}</option>
+            <option v-for="model in localModels" :key="model" :value="model">{{ model }}</option>
+          </select>
+          <button class="quiet-button settings-button" :disabled="!canNavigate" @click="settingsOpen = true">
+            Configurações
           </button>
         </div>
       </header>
+      <section v-if="agentsOpen && !profileOpen" class="agent-directory" aria-labelledby="agents-title">
+        <header>
+          <h1 id="agents-title">Agentes</h1>
+          <button class="primary-button new-agent" :disabled="busy || !desktop" @click="editProfile()">
+            <Icon name="plus" /> Criar agente
+          </button>
+        </header>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p v-if="!agents.length" class="directory-empty">Seus agentes aparecem aqui.</p>
+        <ul v-else>
+          <li v-for="agent in agents" :key="agent.id">
+            <button class="agent-card" :disabled="busy" @click="chooseAgent(agent.id)">
+              <Avatar :avatar="agent.avatar" :name="agent.name" />
+              <span class="agent-identity">
+                <strong>{{ agent.name }}</strong>
+                <small v-if="agent.specialty">{{ agent.specialty }}</small>
+              </span>
+            </button>
+          </li>
+        </ul>
+      </section>
       <section
+        v-show="conversationOpen"
         ref="thread"
         class="thread"
         :class="{ 'thread-empty': !hasMessages }"
@@ -408,37 +443,12 @@ watch(
         @scroll="onScroll"
       >
         <div v-if="!hasMessages" class="welcome">
-          <div class="companion-stage">
-            <span class="companion-glow"></span
-            ><Avatar
-              class="hero-companion"
-              :avatar="current?.avatar ?? 'ceramic'"
-              :name="current?.name"
-            /><span class="companion-label"
-              ><i></i> Oi, eu sou {{ current?.name ?? "seu assistente" }}.</span
-            >
-          </div>
-          <h1>
-            {{
-              selectedId === PRINCIPAL_ID
-                ? "O que vamos fazer hoje?"
-                : "Um novo talento no seu time."
-            }}
-          </h1>
-          <p>
-            {{
-              selectedId === PRINCIPAL_ID
-                ? "Suas ideias, seus agentes."
-                : "Um espaço contínuo para este agente."
-            }}<br />Você escolhe o caminho. A memória acompanha.
-          </p>
-          <div class="welcome-memory">
-            <Icon name="brain" /><span>{{
-              memories.length
-                ? `${memories.length} lembrança(s) comigo.`
-                : "Sem recomeçar do zero a cada conversa."
-            }}</span>
-          </div>
+          <Avatar
+            class="hero-companion"
+            :avatar="current?.avatar ?? 'ceramic'"
+            :name="current?.name"
+          />
+          <h1>{{ selectedId === PRINCIPAL_ID ? "Como posso ajudar?" : current?.name }}</h1>
         </div>
         <div v-else class="messages" role="log" aria-label="Mensagens">
           <article
@@ -539,7 +549,7 @@ watch(
           </article>
         </div>
       </section>
-      <footer class="composer-area">
+      <footer v-show="conversationOpen" class="composer-area">
         <div
           v-if="
             current &&
@@ -555,7 +565,7 @@ watch(
         <div v-if="!desktop" class="notice">
           Abra o aplicativo desktop para acessar agentes, memória e ferramentas.
         </div>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p v-if="error || profileError || mediaError" class="error" role="alert">{{ error || profileError || mediaError }}</p>
         <form class="composer" @submit.prevent="canSend && submit()">
           <label for="message" class="sr-only"
             >Mensagem para {{ current?.name }}</label
@@ -563,41 +573,36 @@ watch(
             id="message"
             ref="composer"
             v-model="draft"
-            :disabled="!desktop || loading"
+            :disabled="!desktop || loading || mediaState === 'recording' || mediaState === 'transcribing'"
             :maxlength="engine === 'local' ? 4000 : 8000"
             rows="2"
-            :placeholder="`Converse com ${current?.name ?? 'seu assistente'}. O próximo passo começa aqui…`"
+            :placeholder="`Converse com ${current?.name ?? 'seu assistente'}…`"
             @keydown="keydown"
           ></textarea>
+          <div v-if="attachment" class="composer-attachment">
+            <Icon name="paperclip" /> {{ attachment.name }}
+            <button type="button" class="icon-button" aria-label="Remover anexo" @click="attachment = undefined">
+              <Icon name="close" />
+            </button>
+          </div>
           <div class="composer-bottom">
-            <div class="composer-tools">
-              <button
-                class="icon-button"
-                type="button"
-                aria-label="Ver lembranças"
-                @click="memoryDialog?.showModal()"
-              >
-                <Icon name="brain" /></button
-              ><button
-                class="icon-button"
-                type="button"
-                aria-label="Abrir ferramentas"
-                @click="toolsDialog?.showModal()"
-              >
-                <Icon name="cpu" /></button
-              ><span class="tool-divider"></span
-              ><button
-                class="engine-pill"
-                type="button"
-                :disabled="busy"
-                @click="engineDialog?.showModal()"
-              >
-                <span
-                  class="engine-dot"
-                  :class="{ local: engine === 'local' && localAvailable }"
-                ></span
-                >{{ engineLabel }}<Icon name="chevron" />
+            <div class="composer-input-actions">
+              <input ref="attachmentPicker" type="file" hidden accept=".txt,.md,.csv,.json,.log,.pdf,.png,.jpg,.jpeg" @change="attachFile" />
+              <button class="icon-button attach-button" type="button" aria-label="Anexar arquivo ou foto" title="Anexar arquivo ou foto"
+                :disabled="!desktop || !canNavigate || engine !== 'local' || current?.connection !== 'local'" @click="attachmentPicker?.click()">
+                <Icon name="paperclip" />
               </button>
+              <button class="icon-button record-button" type="button"
+                :aria-label="mediaState === 'recording' ? 'Parar e transcrever' : 'Gravar áudio'"
+                :title="mediaState === 'recording' ? 'Parar e transcrever' : 'Gravar áudio'"
+                :class="{ recording: mediaState === 'recording' }"
+                :disabled="!desktop || (!canNavigate && mediaState !== 'recording')" @click="toggleRecording">
+                <Icon :name="mediaState === 'recording' ? 'square' : 'mic'" />
+              </button>
+              <button v-if="mediaState === 'recording'" class="quiet-button" type="button" @click="cancelRecording">Descartar gravação</button>
+              <span v-if="mediaState !== 'idle'" role="status">
+                {{ { reading: "Lendo anexo…", starting: "Abrindo microfone…", recording: "Gravando…", transcribing: "Transcrevendo no computador…" }[mediaState] }}
+              </span>
             </div>
             <button
               v-if="generating"
@@ -618,65 +623,39 @@ watch(
             </button>
           </div>
         </form>
-        <div v-if="!hasMessages" class="suggestions">
-          <button
-            :disabled="!desktop || busy"
-            @click="
-              submit('Quais são suas ferramentas e como você pode me ajudar?')
-            "
-          >
-            <Icon name="spark" />O que podemos fazer?</button
-          ><button
-            :disabled="!desktop || busy"
-            @click="submit('O que você lembra sobre mim e meus projetos?')"
-          >
-            <Icon name="brain" />O que você lembra de mim?
+      </footer>
+
+      <section v-if="settingsOpen && !profileOpen" class="settings-page" aria-labelledby="settings-title">
+        <header class="page-header">
+          <h1 id="settings-title">Configurações</h1>
+          <button class="quiet-button" @click="settingsOpen = false">Voltar à conversa</button>
+        </header>
+        <div class="settings-list">
+          <button class="nav-item edit-profile" :disabled="!current || !canNavigate" @click="editProfile(current)">
+            <Icon name="users" /> Perfil e permissões de {{ current?.name }}
+          </button>
+          <button class="nav-item memory-nav" @click="memoryDialog?.showModal()"><Icon name="brain" /> Memória</button>
+          <button class="nav-item tools-nav" @click="toolsDialog?.showModal()"><Icon name="cpu" /> Verificar ferramentas</button>
+          <button class="nav-item diagnostics-button" @click="engineDialog?.showModal()"><Icon name="cpu" /> Diagnóstico</button>
+          <button class="nav-item theme-button" @click="toggleTheme">
+            <Icon :name="dark ? 'sun' : 'moon'" /> {{ dark ? "Tema claro" : "Tema escuro" }}
           </button>
         </div>
-        <p class="composer-hint">
-          <span
-            ><Icon name="lock" />{{
-              saving
-                ? "Guardando este turno…"
-                : `${current?.name ?? "Assistente"} tem sua própria memória.`
-            }}</span
-          ><span>Enter para enviar · Shift + Enter para nova linha</span>
-        </p>
-      </footer>
-    </main>
+      </section>
 
-    <dialog ref="profileDialog" class="sheet profile-sheet">
-      <template v-if="editing"
-        ><header class="sheet-header">
+      <section v-if="profileOpen && editing" class="profile-page profile-sheet" aria-labelledby="profile-title">
+        <header class="sheet-header">
           <span class="sheet-icon"><Icon name="users" /></span
           ><button
             class="icon-button"
             aria-label="Fechar perfil"
-            @click="profileDialog?.close()"
+            @click="profileOpen = false"
           >
             <Icon name="close" />
           </button>
         </header>
-        <p class="eyebrow">
-          {{
-            editing.id === PRINCIPAL_ID
-              ? "SEU ASSISTENTE PRINCIPAL"
-              : profiles.some((p) => p.id === editing?.id)
-                ? "PERSONALIZAR AGENTE"
-                : "UM NOVO AGENTE"
-          }}
-        </p>
-        <h2>Uma identidade própria.</h2>
+        <h2 id="profile-title">{{ profiles.some((p) => p.id === editing?.id) ? "Personalizar perfil" : "Criar agente" }}</h2>
         <form class="profile-form" @submit.prevent="submitProfile">
-          <div class="profile-preview">
-            <Avatar :avatar="editing.avatar" :name="editing.name" />
-            <div>
-              <strong>{{ editing.name || "Seu novo agente" }}</strong>
-              <p>
-                O nome e o personagem mudam.<br />A memória continua com ele.
-              </p>
-            </div>
-          </div>
           <label
             >Nome<input
               id="profile-name"
@@ -685,27 +664,39 @@ watch(
               required
               placeholder="Como ele vai se chamar?"
           /></label>
-          <fieldset class="avatar-fieldset">
-            <legend>Escolha o personagem</legend>
-            <div class="avatar-catalog">
-              <button
-                v-for="choice in avatarChoices"
-                :key="choice.id"
-                type="button"
-                :class="{ chosen: editing.avatar === choice.id }"
-                :aria-label="`Personagem ${choice.name}`"
-                @click="editing.avatar = choice.id"
+          <label v-if="editing.id !== PRINCIPAL_ID">
+            Especialidade<input v-model="editing.specialty" maxlength="80" />
+          </label>
+          <label>
+            Descrição<textarea v-model="editing.description" maxlength="600" rows="2" />
+          </label>
+          <div v-if="editing.id !== PRINCIPAL_ID" class="profile-columns">
+            <label
+              >Integração<select
+                id="profile-connection"
+                v-model="editing.connection"
               >
-                <Avatar :avatar="choice.id" /><span>{{ choice.name }}</span>
-              </button>
-            </div>
-            <label class="upload-avatar"
-              >Ou usar uma imagem própria<input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                @change="customAvatar"
+                <option value="local">Modelo local</option>
+                <option v-if="editing.connection === 'mock'" value="mock">Demonstração</option>
+                <option v-if="editing.connection === 'claude'" value="claude">Claude (pendente)</option>
+                <option v-if="editing.connection === 'codex'" value="codex">Codex (pendente)</option>
+                <option v-if="editing.connection === 'opencode'" value="opencode">OpenCode (pendente)</option>
+              </select></label
+            ><label
+              >Modelo<input
+                id="profile-model"
+                :list="editing.connection === 'local' ? 'local-models' : undefined"
+                v-model="editing.model"
+                maxlength="200"
+                placeholder="Nome ou identificador do modelo"
             /></label>
-          </fieldset>
+          </div>
+          <datalist id="local-models">
+            <option v-for="model in localModels" :key="model" :value="model" />
+          </datalist>
+          <p v-if="!['local', 'mock'].includes(editing.connection)" class="inline-note">
+            Esta integração aguarda autenticação e suporte no aplicativo.
+          </p>
           <label
             >Instruções<textarea
               id="profile-instructions"
@@ -715,40 +706,6 @@ watch(
               placeholder="Especialidade, jeito de trabalhar e o que deve priorizar."
             ></textarea>
           </label>
-          <div class="profile-columns">
-            <label
-              >Conexão<select
-                id="profile-connection"
-                v-model="editing.connection"
-              >
-                <option value="local">Modelo local</option>
-                <option value="mock">Demonstração</option>
-                <template v-if="editing.id !== PRINCIPAL_ID"
-                  ><option value="claude">Claude</option>
-                  <option value="codex">Codex</option>
-                  <option value="opencode">OpenCode</option></template
-                >
-              </select></label
-            ><label
-              >Modelo<input
-                id="profile-model"
-                v-model="editing.model"
-                maxlength="200"
-                placeholder="Nome ou identificador do modelo"
-            /></label>
-          </div>
-          <p
-            v-if="!['local', 'mock'].includes(editing.connection)"
-            class="inline-note"
-          >
-            A configuração ficará salva. A execução desta conexão ainda precisa
-            da integração e autenticação; nenhum outro modelo será usado no
-            lugar.
-          </p>
-          <p v-if="editing.id === PRINCIPAL_ID" class="inline-note">
-            Seu assistente principal usa somente IAs gratuitas. A prioridade é o
-            modelo local.
-          </p>
           <label
             >Skills deste agente<input
               v-model="skillDraft"
@@ -758,40 +715,64 @@ watch(
             O vínculo das skills fica salvo no perfil; o carregamento das
             instruções ainda está pendente.
           </p>
-          <fieldset class="permissions-fieldset">
-            <legend>O que ele pode acessar</legend>
-            <label
-              ><input v-model="editing.permissions.files" type="checkbox" />Ler
-              arquivos e listar pastas autorizadas</label
-            ><textarea
-              v-if="editing.permissions.files"
-              id="profile-folders"
-              v-model="folderDraft"
-              rows="2"
-              placeholder="Pastas permitidas, uma por linha. Ex.: /home/seu-usuario/Documentos"
-            ></textarea
-            ><label
-              ><input
-                v-model="editing.permissions.internet"
-                type="checkbox"
-              />Pesquisar e ler páginas da internet</label
-            ><label
-              ><input
-                v-model="editing.permissions.applications"
-                type="checkbox"
-              />Listar e abrir aplicativos</label
-            ><label
-              ><input
-                v-model="editing.permissions.screen"
-                type="checkbox"
-              />Capturar a tela atual</label
-            >
-            <p>
-              Abrir aplicativos e capturar a tela exige sua confirmação quando a
-              IA solicitar. Este modelo de texto ainda não interpreta imagens
-              nem controla cliques e teclado.
-            </p>
-          </fieldset>
+          <details ref="profileOptions" class="profile-options">
+            <summary>Aparência e permissões</summary>
+            <fieldset class="avatar-fieldset">
+              <legend>Escolha o personagem</legend>
+              <div class="avatar-catalog">
+                <button
+                  v-for="choice in avatarChoices"
+                  :key="choice.id"
+                  type="button"
+                  :class="{ chosen: editing.avatar === choice.id }"
+                  :aria-label="`Personagem ${choice.name}`"
+                  @click="editing.avatar = choice.id"
+                >
+                  <Avatar :avatar="choice.id" /><span>{{ choice.name }}</span>
+                </button>
+              </div>
+              <label class="upload-avatar"
+                >Ou usar uma imagem própria<input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  @change="customAvatar"
+              /></label>
+            </fieldset>
+            <fieldset class="permissions-fieldset">
+              <legend>O que ele pode acessar</legend>
+              <label
+                ><input v-model="editing.permissions.files" type="checkbox" />Ler
+                arquivos e listar pastas autorizadas</label
+              ><textarea
+                v-if="editing.permissions.files"
+                id="profile-folders"
+                v-model="folderDraft"
+                rows="2"
+                placeholder="Pastas permitidas, uma por linha. Ex.: /home/seu-usuario/Documentos"
+              ></textarea
+              ><label
+                ><input
+                  v-model="editing.permissions.internet"
+                  type="checkbox"
+                />Pesquisar e ler páginas da internet</label
+              ><label
+                ><input
+                  v-model="editing.permissions.applications"
+                  type="checkbox"
+                />Listar e abrir aplicativos</label
+              ><label
+                ><input
+                  v-model="editing.permissions.screen"
+                  type="checkbox"
+                />Capturar a tela atual</label
+              >
+              <p>
+                Abrir aplicativos e capturar a tela exige sua confirmação quando a
+                IA solicitar. Este modelo de texto ainda não interpreta imagens
+                nem controla cliques e teclado.
+              </p>
+            </fieldset>
+          </details>
           <p v-if="profileError" class="error" role="alert">
             {{ profileError }}
           </p>
@@ -801,9 +782,10 @@ watch(
           >
             {{ profileWorking ? "Guardando…" : "Salvar perfil"
             }}<Icon name="check" />
-          </button></form
-      ></template>
-    </dialog>
+          </button>
+        </form>
+      </section>
+    </main>
 
     <dialog ref="memoryDialog" class="sheet memory-sheet">
       <header class="sheet-header">

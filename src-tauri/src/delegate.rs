@@ -18,8 +18,8 @@ pub async fn run(store: MemoryStore, target: String, task: String) -> Result<Too
     let notes = tauri::async_runtime::spawn_blocking(move || copy.context(&query, ""))
         .await
         .map_err(|_| "Memória do agente indisponível.")??;
-    let system=format!("Você é {}. {}. Responda em português. Esta tarefa delegada não executa ferramentas. Não afirme ler arquivos ou pesquisar. Contexto pessoal deste agente: {}",profile.name,profile.instructions,notes.join("\n"));
-    let value:Value=reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(60)).build().map_err(|_|"Cliente local indisponível.")?.post("http://127.0.0.1:8087/v1/chat/completions").json(&json!({"model":profile.model,"messages":[{"role":"system","content":system},{"role":"user","content":task}],"max_tokens":512,"temperature":0.3})).send().await.map_err(|_|"O modelo do agente não respondeu.")?.error_for_status().map_err(|_|"Confira o modelo configurado no agente.")?.json().await.map_err(|_|"Resposta do agente inválida.")?;
+    let system=format!("Você é {}. {}. Responda em português. Esta tarefa delegada não executa ferramentas. Não afirme ler arquivos ou pesquisar. Contexto pessoal deste agente: {}",profile.name,profile.instruction_document(),notes.join("\n"));
+    let value:Value=reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(60)).build().map_err(|_|"Cliente local indisponível.")?.post(format!("{}/v1/chat/completions", crate::local::endpoint())).json(&json!({"model":profile.model,"messages":[{"role":"system","content":system},{"role":"user","content":task}],"max_tokens":512,"temperature":0.3})).send().await.map_err(|_|"O modelo do agente não respondeu.")?.error_for_status().map_err(|_|"Confira o modelo configurado no agente.")?.json().await.map_err(|_|"Resposta do agente inválida.")?;
     let answer = value["choices"][0]["message"]["content"]
         .as_str()
         .ok_or("O agente não retornou texto.")?
