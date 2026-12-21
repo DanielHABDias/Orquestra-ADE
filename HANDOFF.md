@@ -2,7 +2,7 @@
 
 ## Prioridade agora
 
-O Atlas é a função principal do Orquestra ADE. Antes de voz, novos avatares ou mais opções na interface, ele precisa responder melhor e agir por conta própria dentro do pedido. A experiência desejada é a de um assistente local: o usuário diz o que quer, e o Atlas decide se precisa pesquisar, ler um arquivo ou abrir um aplicativo. O usuário não deveria precisar habilitar ferramentas uma a uma, configurar pastas para cada tarefa ou aprender nomes de comandos.
+O Atlas é a função principal do Orquestra ADE. As duas prioridades do produto são fazer o Atlas responder e agir melhor e simplificar a interface em torno dele e dos agentes. Voz, novos avatares e opções secundárias ficam para depois. A experiência desejada é a de um assistente local: o usuário diz o que quer, e o Atlas decide se precisa pesquisar, ler um arquivo ou abrir um aplicativo. O usuário não deveria precisar habilitar ferramentas uma a uma, configurar pastas para cada tarefa ou aprender nomes de comandos.
 
 **Caso de regressão:** ao receber “Descreva Vingadores: Doomsday sem spoilers”, o Atlas não resolveu o pedido. O comportamento esperado é reconhecer que o assunto exige informação atual, pesquisar na mesma interação, consultar fontes confiáveis e responder em português com links. Não deve inventar detalhes, afirmar que pesquisou sem ter pesquisado ou encerrar na primeira falha recuperável. O mesmo comportamento precisa funcionar com outras perguntas atuais, não só com esse filme.
 
@@ -12,6 +12,14 @@ O Atlas é a função principal do Orquestra ADE. Antes de voz, novos avatares o
 - Adotar uma política de busca automática para fatos atuais e perguntas que o Atlas não consegue responder com segurança. O orquestrador deve poder iniciar uma busca pública mesmo se o modelo não emitir uma chamada de ferramenta. Perguntas que não precisam de pesquisa não devem gerar chamadas desnecessárias.
 - Ler os resultados, citar as fontes relevantes e tentar outra fonte ou estratégia se a primeira falhar. Se o acesso realmente não funcionar, dizer o que não foi possível confirmar, sem inventar.
 - Comparar o Qwen local atual com pelo menos um modelo remoto gratuito elegível usando os mesmos casos: precisão, decisão de buscar, uso das fontes, latência e acerto em chamadas de ferramentas. Um modelo melhor ajuda, mas não substitui o fluxo de busca.
+
+## P0. Interface limpa: Atlas e agentes
+
+- **Tela inicial:** abrir direto na conversa com o Atlas. A navegação principal tem dois destinos, **Atlas** e **Agentes**. Dar espaço à conversa e ao campo de mensagem; remover botões sem função no fluxo principal e recolher configurações avançadas, permissões e diagnóstico em um menu secundário.
+- **Atlas:** o usuário só conversa. O app escolhe e troca automaticamente entre opções gratuitas elegíveis e modelos locais, sem seletor nem aviso rotineiro de troca na conversa. Nunca cair em um provedor pago. Se uma falha impedir a tarefa, mostrar o problema em linguagem simples; os detalhes técnicos ficam no diagnóstico.
+- **Agentes:** listar por nome e especialidade, não por histórico de chats. Em **Criar agente**, escolher nome, integração (ChatGPT, Codex ou Claude, conforme conexões oficiais disponíveis) e modelo. Instruções e skills ficam acessíveis sem dominar o formulário. No cabeçalho de um agente, um seletor compacto mostra só o nome do modelo (por exemplo, “GPT Solo”) e abre a lista em um clique. Trocar o modelo não apaga o histórico nem muda a identidade do agente.
+- **Ferramentas prontas:** Atlas e os agentes começam com o conjunto comum de ferramentas locais habilitado para tarefas autorizadas, sem configurar permissões uma a uma. Reutilizar a autorização persistente e revogável do P2. Usar um provedor externo não amplia o acesso dele a arquivos e segredos; manter confirmação para ações destrutivas ou sensíveis.
+- **Direção visual:** usar o [Grok Bot](https://grok.com/news/introducing-grok-bot) (não o Grok de chat) como referência para organizar a experiência por agentes. As [capturas oficiais do Grok Bot](https://play.google.com/store/apps/details?hl=en&id=ai.x.grok.bot) são referência visual mobile, não uma especificação do desktop. Aplicar as diretrizes de [layout](https://developer.apple.com/design/human-interface-guidelines/layout) e [tipografia](https://developer.apple.com/design/human-interface-guidelines/typography) da Apple: hierarquia curta de tamanhos e pesos, fonte do sistema, espaçamento consistente, bom contraste e controles secundários revelados só quando necessários. Adaptar ao Linux sem copiar identidade visual ou assets.
 
 ## P1. Roteamento automático entre modelos gratuitos e locais
 
@@ -38,5 +46,6 @@ A primeira fatia deve passar pela interface real:
 1. Uma pergunta atual, sem mencionar ferramenta, dispara busca e recebe uma resposta com fontes verificáveis. A mesma regra funciona para um segundo assunto.
 2. Uma falha simulada de quota troca de modelo sem cobrar, apagar o contexto ou repetir ações. Uma tarefa com conteúdo privado permanece local.
 3. “Abra o navegador” e “Encontre este arquivo de teste e me diga o que tem nele” funcionam no perfil autorizado sem pedir que o usuário selecione uma ferramenta ou cadastre pastas manualmente.
+4. No app desktop, abrir, conversar com o Atlas e criar um agente sem passar por configurações avançadas. Trocar o modelo do agente pelo cabeçalho sem perder o histórico. Comparar a densidade visual antes e depois e validar legibilidade, navegação por teclado e ausência de cortes na menor janela suportada.
 
-Continuar em `src-tauri/src/local.rs`, `src-tauri/src/runtime.rs`, `src-tauri/src/tools.rs` e `src-tauri/src/profile.rs`. As fronteiras atuais estão em [Arquitetura](docs/architecture.md) e [Agentes e ferramentas](docs/agents-and-tools.md). Este handoff registra trabalho futuro; não altera o comportamento do MVP.
+Para a interface, começar em `src/App.vue` e `src/style.css`. Para o runtime, continuar em `src-tauri/src/local.rs`, `src-tauri/src/runtime.rs`, `src-tauri/src/tools.rs` e `src-tauri/src/profile.rs`. As fronteiras atuais estão em [Arquitetura](docs/architecture.md) e [Agentes e ferramentas](docs/agents-and-tools.md). Este handoff registra trabalho futuro; não altera o comportamento do MVP.
