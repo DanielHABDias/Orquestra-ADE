@@ -1,0 +1,25 @@
+[package]
+name = "orquestra-ade"
+version = "0.1.0"
+description = "Ambiente desktop de agentes para Linux"
+edition = "2021"
+
+[lib]
+name = "orquestra_ade_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["sync", "time", "macros", "rt", "net"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+futures-util = "0.3"
+scraper = "0.26"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

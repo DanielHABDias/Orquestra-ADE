@@ -1,0 +1,22 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+work/
+*.local
+# Personal experience belongs to this Linux account, never to Git.
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/data/
+/memory/
+/embeddings/
+/models/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc

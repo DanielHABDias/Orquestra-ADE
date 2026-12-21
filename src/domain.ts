@@ -1,0 +1,135 @@
+export interface Permissions {
+  files: boolean;
+  internet: boolean;
+  applications: boolean;
+  screen: boolean;
+  folders: string[];
+}
+export interface AgentProfile {
+  id: string;
+  name: string;
+  avatar: string;
+  instructions: string;
+  connection: "mock" | "local" | "claude" | "codex" | "opencode";
+  model: string;
+  permissions: Permissions;
+  skillIds: string[];
+}
+export const PRINCIPAL_ID = "sol"; // Stable private identity; display name is fully editable.
+export const principalPolicy = {
+  localFirst: true,
+  allowPaid: false,
+  memoryOwner: PRINCIPAL_ID,
+} as const;
+export interface FreeRoute {
+  id: string;
+  kind: "local" | "free-api";
+  available: boolean;
+  quotaExhausted: boolean;
+}
+export function nextPrincipalRoute(
+  routes: FreeRoute[],
+  attempted: string[] = [],
+) {
+  const eligible = routes.filter(
+    (r) =>
+      r.available &&
+      !attempted.includes(r.id) &&
+      (r.kind === "local" || !r.quotaExhausted),
+  );
+  return eligible.find((r) => r.kind === "local") ?? eligible[0];
+}
+export interface RunRequest {
+  runId: string;
+  sessionId: string;
+  messageId: string;
+  prompt: string;
+  engine?: "mock" | "local";
+  agentId?: string;
+}
+export interface Activity {
+  callId: string;
+  name: string;
+  args: Record<string, unknown>;
+  status: "pending" | "running" | "done" | "denied" | "failed";
+  output: string;
+  screenshot?: string;
+}
+export type RunEvent = Pick<RunRequest, "runId" | "sessionId" | "messageId"> & {
+  sequence: number;
+} & (
+    | { type: "started" }
+    | { type: "delta"; text: string }
+    | { type: "completed" }
+    | { type: "cancelled" }
+    | { type: "failed"; message: string }
+    | { type: "tool_request"; activity: Activity }
+    | { type: "tool_result"; activity: Activity }
+  );
+export type MessageStatus = "streaming" | "completed" | "cancelled" | "failed";
+export interface Message {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  status: MessageStatus;
+  tools?: Activity[];
+}
+export interface ActiveRun {
+  runId: string;
+  sessionId: string;
+  messageId: string;
+  sequence: number;
+}
+export function applyRunEvent(
+  active: ActiveRun,
+  message: Message,
+  event: RunEvent,
+): boolean {
+  if (
+    message.status !== "streaming" ||
+    event.runId !== active.runId ||
+    event.sessionId !== active.sessionId ||
+    event.messageId !== active.messageId ||
+    event.sequence <= active.sequence
+  )
+    return false;
+  active.sequence = event.sequence;
+  if (event.type === "delta") message.text += event.text;
+  if (event.type === "completed" || event.type === "cancelled")
+    message.status = event.type;
+  if (event.type === "failed") message.status = "failed";
+  if (event.type === "tool_request" || event.type === "tool_result") {
+    const activities = (message.tools ??= []);
+    const index = activities.findIndex(
+      (a) => a.callId === event.activity.callId,
+    );
+    if (index < 0) activities.push(event.activity);
+    else activities[index] = event.activity;
+  }
+  if (message.status !== "streaming")
+    for (const activity of message.tools ?? [])
+      if (["pending", "running"].includes(activity.status)) {
+        activity.status = "denied";
+        activity.output = "Execução encerrada antes desta ação.";
+      }
+  return true;
+}
+export interface MemoryNote {
+  id: string;
+  content: string;
+  createdAt: number;
+}
+export interface EmbeddingStatus {
+  available: boolean;
+  indexed: number;
+  model: string;
+}
+export const avatarChoices = [
+  { id: "ceramic", name: "Cerâmica" },
+  { id: "puff", name: "Puff" },
+  { id: "ember", name: "Brasa" },
+  { id: "mint", name: "Broto" },
+  { id: "cosmo", name: "Cosmo" },
+  { id: "pixel", name: "Pixel" },
+  { id: "peach", name: "Pêssego" },
+];
