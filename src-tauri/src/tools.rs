@@ -99,6 +99,54 @@ fn argument(args: &Value, key: &str) -> Result<String, String> {
     }
     Ok(s.to_owned())
 }
+pub fn allowed_folders(profile: &AgentProfile) -> impl Iterator<Item = &str> {
+    static STANDARD_FOLDERS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let defaults = STANDARD_FOLDERS.get_or_init(|| {
+        let Some(home) =
+            std::env::var_os("HOME").and_then(|path| PathBuf::from(path).canonicalize().ok())
+        else {
+            return Vec::new();
+        };
+        [
+            "DESKTOP",
+            "DOCUMENTS",
+            "DOWNLOAD",
+            "MUSIC",
+            "PICTURES",
+            "VIDEOS",
+        ]
+        .into_iter()
+        .filter_map(|kind| {
+            let output = std::process::Command::new("/usr/bin/xdg-user-dir")
+                .arg(kind)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let path = Path::new(std::str::from_utf8(&output.stdout).ok()?.trim())
+                .canonicalize()
+                .ok()?;
+            let relative = path.strip_prefix(&home).ok()?;
+            if relative.as_os_str().is_empty()
+                || relative
+                    .components()
+                    .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+            {
+                return None;
+            }
+            path.into_os_string().into_string().ok()
+        })
+        .collect()
+    });
+    profile
+        .permissions
+        .folders
+        .iter()
+        .chain(defaults)
+        .map(String::as_str)
+}
+
 fn permitted_path(profile: &AgentProfile, input: &str) -> Result<PathBuf, String> {
     let path = Path::new(input)
         .canonicalize()
@@ -106,6 +154,9 @@ fn permitted_path(profile: &AgentProfile, input: &str) -> Result<PathBuf, String
     let secret = path.components().any(|c| {
         let s = c.as_os_str().to_string_lossy().to_lowercase();
         [".ssh", ".gnupg", ".aws", ".azure", ".kube"].contains(&s.as_str())
+            || s == ".config"
+            || s == ".local"
+            || s == ".cache"
             || s == ".env"
             || s.starts_with(".env.")
             || ["credentials", "secrets.json", "token.json", "login.keyring"].contains(&s.as_str())
@@ -113,7 +164,7 @@ fn permitted_path(profile: &AgentProfile, input: &str) -> Result<PathBuf, String
     if secret {
         return Err("Esta ferramenta não lê arquivos de credenciais.".into());
     }
-    if !profile.permissions.folders.iter().any(|r| {
+    if !allowed_folders(profile).any(|r| {
         Path::new(r)
             .canonicalize()
             .map(|r| path.starts_with(r))

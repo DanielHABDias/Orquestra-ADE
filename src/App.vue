@@ -45,10 +45,8 @@ const composer = ref<HTMLTextAreaElement>(),
   thread = ref<HTMLElement>(),
   memoryDialog = ref<HTMLDialogElement>(),
   engineDialog = ref<HTMLDialogElement>(),
-  profileOptions = ref<HTMLDetailsElement>(),
   toolsDialog = ref<HTMLDialogElement>();
 const editing = ref<AgentProfile | null>(null),
-  folderDraft = ref(""),
   skillDraft = ref("");
 const agentsOpen = ref(false),
   settingsOpen = ref(false),
@@ -271,19 +269,17 @@ async function editProfile(profile?: AgentProfile) {
         connection: "local",
         model: localModels.value[0] ?? "orquestra-local",
         permissions: {
-          files: false,
+          files: true,
           internet: true,
           applications: true,
-          screen: false,
+          screen: true,
           folders: [],
         },
         skillIds: [],
       };
-  folderDraft.value = editing.value!.permissions.folders.join("\n");
   skillDraft.value = editing.value!.skillIds.join(", ");
   profileOpen.value = true;
   await nextTick();
-  if (profileOptions.value) profileOptions.value.open = false;
   const input = document.getElementById(
     "profile-name",
   ) as HTMLInputElement | null;
@@ -303,10 +299,6 @@ async function submitProfile() {
   editing.value.name = editing.value.name.trim();
   editing.value.specialty = editing.value.specialty.trim();
   editing.value.description = editing.value.description.trim();
-  editing.value.permissions.folders = folderDraft.value
-    .split("\n")
-    .map((p) => p.trim())
-    .filter(Boolean);
   editing.value.skillIds = skillDraft.value
     .split(",")
     .map((s) => s.trim())
@@ -452,7 +444,7 @@ watch(
                 </button>
               </div>
               <div v-show="openAgentMenu === agent.id" :id="'agent-options-' + agent.id" class="sidebar-agent-options">
-                <button class="nav-item" :disabled="!canNavigate" @click="editProfile(agent)">
+                <button class="nav-item" :disabled="!canNavigate" @pointerdown.prevent @click="editProfile(agent)">
                   Editar perfil
                 </button>
               </div>
@@ -798,64 +790,27 @@ watch(
             O vínculo das skills fica salvo no perfil; o carregamento das
             instruções ainda está pendente.
           </p>
-          <details ref="profileOptions" class="profile-options">
-            <summary>Aparência e permissões</summary>
-            <fieldset class="avatar-fieldset">
-              <legend>Escolha o personagem</legend>
-              <div class="avatar-catalog">
-                <button
-                  v-for="choice in avatarChoices"
-                  :key="choice.id"
-                  type="button"
-                  :class="{ chosen: editing.avatar === choice.id }"
-                  :aria-label="`Personagem ${choice.name}`"
-                  @click="editing.avatar = choice.id"
-                >
-                  <Avatar :avatar="choice.id" /><span>{{ choice.name }}</span>
-                </button>
-              </div>
-              <label class="upload-avatar"
-                >Ou usar uma imagem própria<input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  @change="customAvatar"
-              /></label>
-            </fieldset>
-            <fieldset class="permissions-fieldset">
-              <legend>O que ele pode acessar</legend>
-              <label
-                ><input v-model="editing.permissions.files" type="checkbox" />Ler
-                arquivos e listar pastas autorizadas</label
-              ><textarea
-                v-if="editing.permissions.files"
-                id="profile-folders"
-                v-model="folderDraft"
-                rows="2"
-                placeholder="Pastas permitidas, uma por linha. Ex.: /home/seu-usuario/Documentos"
-              ></textarea
-              ><label
-                ><input
-                  v-model="editing.permissions.internet"
-                  type="checkbox"
-                />Pesquisar e ler páginas da internet</label
-              ><label
-                ><input
-                  v-model="editing.permissions.applications"
-                  type="checkbox"
-                />Listar e abrir aplicativos</label
-              ><label
-                ><input
-                  v-model="editing.permissions.screen"
-                  type="checkbox"
-                />Capturar a tela atual</label
+          <fieldset class="avatar-fieldset">
+            <legend>Aparência</legend>
+            <div class="avatar-catalog">
+              <button
+                v-for="choice in avatarChoices"
+                :key="choice.id"
+                type="button"
+                :class="{ chosen: editing.avatar === choice.id }"
+                :aria-label="`Personagem ${choice.name}`"
+                @click="editing.avatar = choice.id"
               >
-              <p>
-                Abrir aplicativos e capturar a tela exige sua confirmação quando a
-                IA solicitar. Este modelo de texto ainda não interpreta imagens
-                nem controla cliques e teclado.
-              </p>
-            </fieldset>
-          </details>
+                <Avatar :avatar="choice.id" /><span>{{ choice.name }}</span>
+              </button>
+            </div>
+            <label class="upload-avatar"
+              >Ou usar uma imagem própria<input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                @change="customAvatar"
+            /></label>
+          </fieldset>
           <p v-if="profileError" class="error" role="alert">
             {{ profileError }}
           </p>

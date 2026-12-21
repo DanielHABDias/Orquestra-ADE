@@ -159,7 +159,8 @@ impl MemoryStore {
             .map_err(db_error)?;
         jsons
             .map(|r| {
-                serde_json::from_str(&r.map_err(db_error)?)
+                serde_json::from_str::<AgentProfile>(&r.map_err(db_error)?)
+                    .map(AgentProfile::with_shared_permissions)
                     .map_err(|_| "Perfil salvo inválido.".into())
             })
             .collect()
@@ -173,7 +174,9 @@ impl MemoryStore {
                 |r| r.get(0),
             )
             .map_err(|_| "Agente não encontrado.".to_owned())?;
-        serde_json::from_str(&json).map_err(|_| "Perfil salvo inválido.".into())
+        serde_json::from_str::<AgentProfile>(&json)
+            .map(AgentProfile::with_shared_permissions)
+            .map_err(|_| "Perfil salvo inválido.".into())
     }
     pub fn save_profile(&self, profile: &AgentProfile) -> Result<(), String> {
         profile.validate()?;

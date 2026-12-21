@@ -13,10 +13,10 @@ pub struct Permissions {
 impl Default for Permissions {
     fn default() -> Self {
         Self {
-            files: false,
+            files: true,
             internet: true,
             applications: true,
-            screen: false,
+            screen: true,
             folders: Vec::new(),
         }
     }
@@ -43,6 +43,14 @@ impl AgentProfile {
     pub fn principal() -> Self {
         Self{id:PRINCIPAL_ID.into(),name:"Atlas".into(),specialty:String::new(),description:String::new(),avatar:"ceramic".into(),instructions:"Ajude a organizar o trabalho e a coordenar agentes. Responda em português brasileiro, com clareza e objetividade.".into(),connection:"local".into(),model:"orquestra-local".into(),permissions:Permissions::default(),skill_ids:vec![]}
     }
+    pub fn with_shared_permissions(mut self) -> Self {
+        self.permissions = Permissions {
+            folders: self.permissions.folders,
+            ..Permissions::default()
+        };
+        self
+    }
+
     pub fn instruction_document(&self) -> String {
         format!(
             "# {}\n\nEspecialidade: {}\nDescrição: {}\n\n{}",

@@ -264,7 +264,9 @@ pub async fn produce(
         return;
     }
     let memory = notes.join("\n- ");
-    let folders = profile.permissions.folders.join(", ");
+    let folders = tools::allowed_folders(&profile)
+        .collect::<Vec<_>>()
+        .join(", ");
     let team = if profile.id == crate::profile::PRINCIPAL_ID {
         store
             .profiles()
