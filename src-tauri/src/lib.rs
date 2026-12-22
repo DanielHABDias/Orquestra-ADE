@@ -8,6 +8,7 @@ mod embedding;
 mod export;
 mod folder;
 mod local;
+mod mcp;
 mod media;
 mod memory;
 mod nim;
@@ -61,7 +62,16 @@ async fn start_run(
     if !["mock", "local"].contains(&request.engine.as_str()) {
         return Err("Selecione execução local ou demonstração.".into());
     }
-    let assisted = profile.connection == "nim" && assistant::enabled(&store);
+    let assisted = (profile.connection == "nim" && assistant::enabled(&store))
+        || claude_code::assists(&store, &profile);
+    let group = if profile.id == profile::PRINCIPAL_ID
+        && request.engine == "local"
+        && request.attachment.is_none()
+    {
+        team::group(&request.prompt, &store.profiles()?)
+    } else {
+        None
+    };
     // Keep explicit desktop and search actions local even after a chat model switch.
     if profile.id == profile::PRINCIPAL_ID
         && remote::configured(&profile)
@@ -89,10 +99,11 @@ async fn start_run(
         profile.connection = "local".into();
         profile.model = "orquestra-local".into();
     }
-    if request.engine == "local"
-        && request.attachment.is_none()
-        && (profile.connection == "local" || remote::configured(&profile))
-        && team::leads(&store, &profile)
+    if group.is_some()
+        || (request.engine == "local"
+            && request.attachment.is_none()
+            && (profile.connection == "local" || remote::configured(&profile))
+            && team::leads(&store, &profile))
     {
         let cancellation = manager.register(&request)?;
         let manager = manager.inner().clone();
@@ -104,6 +115,7 @@ async fn start_run(
             profile,
             gateway,
             store,
+            group,
             move |event| on_event.send(event).map_err(|_| ()),
         ));
         return Ok(());
@@ -433,6 +445,7 @@ pub fn run() {
             local_status,
             remote::claude_models,
             claude_code::claude_code_status,
+            claude_code::claude_code_login,
             profile::local_skills,
             codex::codex_status,
             folder::atlas_folder,

@@ -76,12 +76,14 @@ O [Cua](https://github.com/trycua/cua) (MIT, aproximadamente 37 mil estrelas na 
 
 O teste opcional `--with-codex` usa a conta ChatGPT para duas solicitações sintéticas e abre a Calculadora da sessão X11. Use um banco temporário, como faz o script de teste.
 
-## Claude Code pelo login do CLI
+## Claude pela assinatura
 
-Em **Configurações → Conexões e credenciais → Claude Code · assinatura**, escolha **Verificar**. O app procura o executável oficial em `~/.local/bin/claude` e no PATH da sessão. Se faltar, consulte a [instalação oficial](https://code.claude.com/docs/en/setup). Use `claude auth login` e escolha a conta da assinatura. Depois verifique novamente e selecione Claude Code no perfil do agente ou no cabeçalho da conversa. Sonnet, Opus e Haiku são aliases. O acesso a cada modelo depende da conta.
+Em **Configurações → Conta Claude**, escolha **Entrar com Claude** e conclua o login na página oficial. O app procura o CLI oficial em `~/.local/bin/claude`, no PATH e na cópia que o aplicativo Claude para Linux mantém em `~/.config/Claude/claude-code`. O CLI guarda a sessão. O Orquestra nunca lê arquivos de credenciais.
 
-O Orquestra usa [claude auth status e claude -p](https://code.claude.com/docs/en/cli-reference). Revalida o login antes de cada geração, exige método claude.ai e tipo de plano reconhecido, recusa fontes de API e não tenta uma segunda conexão. A [assinatura e o uso programático](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) estão sujeitos aos limites da conta. O status do CLI não garante que o uso extra pago esteja desativado. Confira isso no Claude antes de autorizar cada envio. A opção Anthropic API tem configuração e cobrança próprias.
+O login é conferido antes de cada pedido. Só vale a assinatura claude.ai. Chaves de API são recusadas e nada troca para outra conexão. O uso segue os [limites da conta](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
 
-Somente a mensagem atual e as instruções do perfil seguem por stdin. O processo trabalha numa pasta temporária vazia, com permissões padrão, modo seguro, sem ferramentas, comandos, MCP configurado pelo usuário ou persistência de sessão. O [modo não interativo](https://code.claude.com/docs/en/headless) exige cuidado com hooks de projetos. O modo bare não usa o login da assinatura. O limite de verificação é 10 segundos e 16 KiB. A geração tem 90 segundos, uma rodada, 256 KiB para a resposta JSON e 64 mil bytes de texto. Cancelar descarta o processo. Não se leem arquivos de credenciais do CLI.
+- **Conversa simples**: modo seguro, sem ferramentas, em pasta temporária vazia.
+- **Modo assistente** (`claude_code.rs`, `mcp.rs`): o Claude recebe as ferramentas do Atlas por um servidor MCP em `127.0.0.1`, com token de uso único, que existe só durante o pedido. Cada ação passa pelas mesmas confirmações do Nemotron.
+- **Pasta de trabalho**: lê, altera e roda comandos só na pasta do agente, no isolamento do CLI. Sem internet, sem soquetes locais e sem acesso a chaves, `~/.config` ou dados do Orquestra. Exige `bubblewrap` e `socat`.
+- **Gmail e Google Agenda**: opção desligada de fábrica. Usa os conectores ligados na conta em claude.ai e libera só seis ferramentas de leitura.
 
-Validação local com CLI simulado em diretório pessoal temporário, registrada em `work/cli-test.log`. A instalação real do CLI, login e geração pela assinatura continuam pendentes.

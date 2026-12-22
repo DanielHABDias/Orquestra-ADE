@@ -43,16 +43,19 @@ export interface AppSettings {
   shareHistory: boolean;
   speak: boolean;
   city: string;
+  google: boolean;
 }
 export const connectionNames: Record<string, string> = {
   local: "Local",
   nim: "NVIDIA",
   codex: "ChatGPT",
-  "claude-code": "Claude Code",
+  "claude-code": "Claude",
   "claude-api": "Claude API",
   "openai-api": "OpenAI API",
   mock: "Demonstração",
 };
+/** Agents that work on real files when they have a folder. */
+export const worksInFolder = (connection: string) => connection === "codex" || connection === "claude-code";
 /** Subagents reported by the latest answer that used a team. */
 export function teamOf(messages: Message[]): Activity[] {
   for (let i = messages.length - 1; i >= 0; i--) {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
 import { computed, nextTick, onMounted, ref } from "vue";
-import { avatarChoices, PRINCIPAL_ID, type AgentProfile, type Skill } from "./domain";
-import { checkCodex, cliModels, cliStatus, codexStatus, NIM_MODEL, nimAvailable, remoteConnections } from "./connections";
+import { avatarChoices, PRINCIPAL_ID, worksInFolder, type AgentProfile, type Skill } from "./domain";
+import { checkCodex, cliModels, cliName, cliReady, cliSigningIn, cliStatus, signInClaude, codexStatus, NIM_MODEL, nimAvailable, remoteConnections } from "./connections";
 import { useSharedChat } from "./chat";
 import Avatar from "./Avatar.vue";
 import Icon from "./Icon.vue";
@@ -37,7 +37,7 @@ onMounted(async () => {
 function connectionChanged() {
   const p = editing.value;
   if (p.connection === "codex") void checkCodex();
-  else p.workspace = "";
+  if (!worksInFolder(p.connection)) p.workspace = "";
   p.model =
     ({ nim: NIM_MODEL, "claude-code": "sonnet", codex: "auto", local: "orquestra-local" } as Record<string, string>)[p.connection] ?? "";
 }
@@ -130,8 +130,8 @@ function customAvatar(e: Event) {
             <select id="profile-connection" v-model="editing.connection" @change="connectionChanged">
               <option value="local">Modelo local</option>
               <option v-if="nimAvailable || editing.connection === 'nim'" value="nim">NVIDIA NIM · Nemotron</option>
+              <option value="claude-code">Claude · assinatura</option>
               <option value="codex">ChatGPT via Codex</option>
-              <option value="claude-code">Claude Code · assinatura</option>
               <option value="openai-api">OpenAI API · cobrança separada</option>
               <option value="claude-api">Anthropic API · cobrança separada</option>
               <option v-if="editing.connection === 'mock'" value="mock">Demonstração</option>
@@ -141,18 +141,18 @@ function customAvatar(e: Event) {
           </label>
           <label>Modelo
             <select v-if="editing.connection === 'claude-code'" id="profile-model" v-model="editing.model">
-              <option v-for="model in cliModels" :key="model" :value="model">{{ model }}</option>
+              <option v-for="model in cliModels" :key="model" :value="model">{{ cliName(model) }}</option>
             </select>
             <input v-else id="profile-model" v-model="editing.model" :readonly="editing.connection === 'nim'" :list="editing.connection === 'local' ? 'local-models' : undefined" maxlength="200" placeholder="Identificador do modelo" />
           </label>
         </div>
         <datalist id="local-models"><option v-for="model in localModels" :key="model" :value="model" /></datalist>
-        <p v-if="editing.connection === 'claude-code'" class="hint">{{ cliStatus }}</p>
+        <p v-if="editing.connection === 'claude-code'" class="hint connect-card"><span>{{ cliStatus }}</span><button v-if="!cliReady" type="button" class="quiet-button" :disabled="cliSigningIn" @click="signInClaude">Entrar com Claude</button></p>
         <p v-if="editing.connection === 'codex'" class="hint">{{ codexStatus }}</p>
         <p v-if="!['local', 'mock', ...remoteConnections].includes(editing.connection)" class="hint">Esta integração aguarda autenticação e suporte no aplicativo.</p>
-        <label v-if="editing.connection === 'codex'">Pasta de trabalho
+        <label v-if="worksInFolder(editing.connection)">Pasta de trabalho
           <input v-model="editing.workspace" class="workspace-path" maxlength="4096" placeholder="Caminho completo do projeto. Vazio deixa só conversa" />
-          <small class="hint">Com uma pasta, o agente lê, altera arquivos e roda comandos dentro dela, no isolamento do Codex.</small>
+          <small class="hint">Com uma pasta, o agente lê, altera arquivos e roda comandos dentro dela, em um ambiente isolado e sem internet.</small>
         </label>
       </fieldset>
 

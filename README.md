@@ -9,9 +9,9 @@ O assistente principal, **Atlas** por padrão, conversa com você e pode delegar
 - Pedir ao Atlas para agir no computador: abrir e operar aplicativos, ler a tela, controlar som e mídia, criar lembretes e pesquisar na internet com fontes.
 - Falar com ele por ditado ou no modo mãos livres, com a palavra “Atlas”.
 - Criar agentes com personalidade em `AGENTS.md`, skills importadas, modelo próprio e memória separada.
-- Delegar tarefas com `@Nome` e acompanhar os subagentes de cada líder no painel Equipe.
+- Delegar tarefas com `@Nome`, reunir vários agentes na mesma pergunta e acompanhar os subagentes de cada líder no painel Equipe.
 - Montar fluxos em que a saída de um agente entra no próximo, e rotinas com horário.
-- Usar modelo local, NVIDIA NIM, ChatGPT pelo Codex CLI, Claude Code ou APIs com chave própria.
+- Usar modelo local, Claude pela assinatura, NVIDIA NIM, ChatGPT pelo Codex CLI ou APIs com chave própria.
 
 Ações sensíveis e envio de conteúdo pessoal pedem confirmação. O controle de janelas exige X11. Veja [Atlas, agentes e equipe](docs/assistente.md) e o que falta validar no [handoff](HANDOFF.md).
 

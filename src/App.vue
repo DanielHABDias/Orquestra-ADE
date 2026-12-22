@@ -4,8 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flowRequest } from "./graph";
 import { chatKey, useChat } from "./chat";
-import { checkConnections, choiceKey, cliStatus, remoteConnections, useModelChoices } from "./connections";
-import { connectionNames, PRINCIPAL_ID, teamOf, type AgentProfile, type AppSettings } from "./domain";
+import { checkConnections, choiceKey, cliReady, cliSigningIn, cliStatus, signInClaude, remoteConnections, useModelChoices } from "./connections";
+import { connectionNames, PRINCIPAL_ID, teamOf, worksInFolder, type AgentProfile, type AppSettings } from "./domain";
 import Agents from "./Agents.vue";
 import Avatar from "./Avatar.vue";
 import Dialogs from "./Dialogs.vue";
@@ -116,6 +116,7 @@ const openLink = (url: string) =>
 const draft = ref("");
 const composer = ref<HTMLTextAreaElement>();
 const thread = ref<HTMLElement>();
+const messageList = ref<HTMLElement>();
 const follow = ref(true);
 const attachmentPicker = ref<HTMLInputElement>();
 const attachment = ref<{ name: string; text: string }>();
@@ -128,7 +129,7 @@ const remote = computed(() => remoteConnections.includes(current.value?.connecti
 const limit = computed(() => (engine.value === "local" && current.value?.connection === "local" ? 4000 : 8000));
 const canSend = computed(
   () =>
-    desktop && idle.value && !busy.value && !!current.value && !current.value.draft &&
+    desktop && !(current.value?.connection === "claude-code" && !cliReady.value) && idle.value && !busy.value && !!current.value && !current.value.draft &&
     (!!draft.value.trim() || !!attachment.value) &&
     (!attachment.value || engine.value === "local") &&
     (engine.value === "mock" || current.value.connection === "local" || remote.value) &&
@@ -140,24 +141,25 @@ async function changeModel(event: Event) {
   const profile = current.value;
   const choice = modelChoices.value.find((c) => choiceKey(c) === select.value);
   if (!profile || !choice || choiceKey(profile) === select.value) return;
-  if (!(await saveProfile({ ...profile, model: choice.model, connection: choice.connection, workspace: choice.connection === "codex" ? profile.workspace : "" })))
+  if (!(await saveProfile({ ...profile, model: choice.model, connection: choice.connection, workspace: worksInFolder(choice.connection) ? profile.workspace : "" })))
     select.value = choiceKey(profile);
 }
 const mentions = computed(() => {
-  const typed = /^@([^\n]*)$/.exec(draft.value)?.[1].toLowerCase();
+  const typed = /^(?:@[^\n@]*\s)*@([^\n@]*)$/.exec(draft.value)?.[1].toLowerCase();
   if (typed === undefined || !isAtlas.value) return [];
-  return profiles.value.filter((p) => p.id !== PRINCIPAL_ID && !p.draft && p.name.toLowerCase().startsWith(typed)).slice(0, 6);
+  return profiles.value.filter((p) => p.id !== PRINCIPAL_ID && !p.draft && !draft.value.includes(`@${p.name} `) && p.name.toLowerCase().startsWith(typed)).slice(0, 6);
 });
 function mention(name: string) {
-  draft.value = `@${name} `;
+  draft.value = draft.value.replace(/@[^@]*$/, `@${name} `);
   composer.value?.focus();
 }
-/** "@Nome tarefa" is shorthand for asking Atlas to delegate. */
+/** "@Nome tarefa" is shorthand for asking Atlas to delegate. Two names or more open a group round. */
 function delegation(text: string) {
   if (!isAtlas.value || !text.startsWith("@")) return text;
   const agent = [...profiles.value]
     .sort((a, b) => b.name.length - a.name.length)
     .find((p) => p.id !== PRINCIPAL_ID && text.slice(1).toLowerCase().startsWith(p.name.toLowerCase() + " "));
+  if (agent && /^[\s,:]*(?:e\s+)?@/.test(text.slice(agent.name.length + 1))) return text;
   return agent ? `Peça a ${agent.name}: ${text.slice(agent.name.length + 1).trim()}` : text;
 }
 async function submit() {
@@ -298,6 +300,17 @@ watch(
     if (follow.value && thread.value) thread.value.scrollTop = thread.value.scrollHeight;
   },
 );
+function toEnd() {
+  follow.value = true;
+  if (thread.value) thread.value.scrollTop = thread.value.scrollHeight;
+}
+// Images, opened results and window size change the height after the message arrives.
+const sizes = new ResizeObserver(() => follow.value && conversationOpen.value && toEnd());
+watch([thread, messageList], () => {
+  sizes.disconnect();
+  for (const e of [thread.value, messageList.value]) if (e) sizes.observe(e);
+}, { flush: "post" });
+onUnmounted(() => sizes.disconnect());
 watch(draft, async () => {
   await nextTick();
   const box = composer.value;
@@ -322,7 +335,7 @@ const teamSummary = (tools: { name: string; status: string }[]) => {
 };
 
 // ---------- voz, lembretes e rotinas ----------
-const settings = ref<AppSettings>({ assistantMode: false, shareHistory: false, speak: false, city: "" });
+const settings = ref<AppSettings>({ assistantMode: false, shareHistory: false, speak: false, city: "", google: false });
 const handsFree = ref(false);
 const voiceState = ref("ready");
 const voiceLabels: Record<string, string> = {
@@ -467,7 +480,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
               <p v-if="!isAtlas">{{ current?.description || current?.specialty }}</p>
               <div v-if="suggestions.length" class="suggestions"><button v-for="s in suggestions" :key="s" :disabled="!desktop" @click="suggest(s)">{{ s }}</button></div>
             </div>
-            <div v-else class="messages" role="log" aria-label="Mensagens">
+            <div v-else ref="messageList" class="messages" role="log" aria-label="Mensagens">
               <article v-for="message in messages" :key="message.id" class="message" :class="message.role">
                 <template v-if="message.role === 'assistant'">
                   <Avatar class="message-avatar" :avatar="current?.avatar ?? 'ceramic'" aria-hidden="true" />
@@ -488,6 +501,11 @@ onUnmounted(() => unlisten.forEach((off) => off()));
           </section>
 
           <footer class="composer-area">
+            <button v-if="!follow && messages.length" type="button" class="jump" @click="toEnd"><Icon name="chevron" /> Ir para o fim</button>
+            <div v-if="desktop && current?.connection === 'claude-code' && !cliReady" class="notice connect-card">
+              <span>{{ cliStatus }}</span>
+              <button class="primary-button" :disabled="cliSigningIn" @click="signInClaude">{{ cliSigningIn ? "Aguardando o navegador…" : "Entrar com Claude" }}</button>
+            </div>
             <div v-if="current && engine !== 'mock' && !['local', 'mock', ...remoteConnections].includes(current.connection)" class="notice">
               O perfil {{ current.connection }} / {{ current.model }} está salvo. Esta conexão ainda precisa da integração e autenticação. Nenhum modelo local será usado no lugar.
             </div>
@@ -514,7 +532,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
                   <button type="button" class="icon-button" aria-label="Remover anexo" @click="attachment = undefined"><Icon name="close" /></button>
                 </div>
                 <label for="message" class="sr-only">Mensagem para {{ current?.name }}</label>
-                <textarea id="message" ref="composer" v-model="draft" :disabled="!desktop || loading || mediaState === 'recording' || mediaState === 'transcribing'" :maxlength="limit" rows="1" :placeholder="isAtlas ? 'Peça algo ou use @ para chamar um agente' : `Mensagem para ${current?.name ?? 'o agente'}`" @keydown="keydown"></textarea>
+                <textarea id="message" ref="composer" v-model="draft" :disabled="!desktop || loading || mediaState === 'recording' || mediaState === 'transcribing'" :maxlength="limit" rows="1" :placeholder="isAtlas ? 'Peça algo ou use @ para chamar um ou mais agentes' : `Mensagem para ${current?.name ?? 'o agente'}`" @keydown="keydown"></textarea>
                 <div class="composer-bottom">
                   <div class="composer-input-actions">
                     <input ref="attachmentPicker" type="file" hidden accept=".txt,.md,.csv,.json,.log,.pdf,.png,.jpg,.jpeg" @change="attachFile" />
@@ -522,7 +540,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
                     <button class="icon-button record-button" type="button" aria-label="Gravar áudio" title="Gravar áudio" :disabled="!desktop || !idle || handsFree" @click="toggleRecording"><Icon name="mic" /></button>
                     <span v-if="mediaState !== 'idle'" role="status">{{ { reading: "Lendo anexo…", starting: "Abrindo microfone…", recording: "Gravando…", transcribing: "Transcrevendo no computador…" }[mediaState] }}</span>
                     <small v-else-if="engine === 'mock'">Demonstração. As respostas são simuladas.</small>
-                    <small v-else-if="current?.connection === 'claude-code'">{{ cliStatus }}</small>
+                    <small v-else-if="current?.connection === 'claude-code'">{{ current.workspace && !isAtlas ? "Pode alterar arquivos na pasta de trabalho." : settings.assistantMode ? "Modo assistente. A conversa vai para a Anthropic." : "Envio ao Claude com confirmação a cada mensagem." }}</small>
                     <small v-else-if="current?.connection === 'nim'">{{ settings.assistantMode ? "Modo assistente. A conversa vai para a NVIDIA." : "Envio à NVIDIA com confirmação a cada mensagem." }}</small>
                     <small v-else-if="current?.connection === 'codex'">{{ current.workspace ? "Pode alterar arquivos na pasta de trabalho." : "Usa os limites da sua conta ChatGPT." }}</small>
                     <small v-else-if="remote">API com cobrança separada.</small>

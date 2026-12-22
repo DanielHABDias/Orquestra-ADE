@@ -97,7 +97,7 @@ defineExpose({focus});
       <div ref="plane" class="plane" :style="{width:width+'px',height:height+'px',transform:'scale('+zoom+')'}"
         @pointermove="move" @pointerup="release" @pointercancel="drag=wire=undefined" @pointerdown.self="wire=undefined;emit('select','')">
         <svg class="lines" :width="width" :height="height">
-          <defs><marker id="flow-tip" markerWidth="7" markerHeight="7" refX="8" refY="4" viewBox="0 0 8 8" orient="auto"><path d="M0 0 L8 4 L0 8" fill="#89938e"/></marker></defs>
+          <defs><marker id="flow-tip" markerWidth="5" markerHeight="5" refX="11" refY="4" viewBox="0 0 8 8" orient="auto"><path d="M0 0 L8 4 L0 8" fill="#89938e"/></marker></defs>
           <g v-for="edge in layout.edges" :key="edge.from+edge.back" class="link-line" :class="{back:edge.back,passed:run?.visits.some(v=>v.node===edge.from&&v.next===edge.to),moving:busy&&run?.visits.at(-1)?.node===edge.from&&run?.cursor===edge.to}" @click="emit('inspect',edge)">
             <path class="stroke" :d="path(edge)" marker-end="url(#flow-tip)"/>
             <path class="hit" :d="path(edge)"><title>{{edge.back?'Devolver':'Inspecionar conexão'}}</title></path>
@@ -112,7 +112,7 @@ defineExpose({focus});
               <Avatar v-if="(n.kind==='work'||n.kind==='review')&&profile(n)" :avatar="profile(n)!.avatar"/>
               <Icon v-else :name="({start:'arrow',work:'chat',review:'brain',human:'users',end:'check'})[n.kind]"/>
             </span>
-            <span class="copy"><strong>{{n.title}}</strong><small>{{n.kind==='human'?'Você':n.kind==='work'||n.kind==='review'?profile(n)?.name||'Escolha o agente':n.kind==='start'?'Entrada':'Resultado'}}</small></span>
+            <span class="copy"><strong>{{n.title}}</strong><small>{{n.kind==='human'?'Você':n.kind==='work'||n.kind==='review'?(profile(n)?.name||'Escolha o agente')+(n.extra?.length?' + '+n.extra.length:''):n.kind==='start'?'Entrada':'Resultado'}}</small></span>
           </button>
           <span v-if="run" class="badge">{{({done:'✓ Concluído',running:'Executando',waiting:'Sua revisão',failed:'✕ Erro',paused:'Pausado'} as Record<string,string>)[status(n)]||'Pendente'}}</span>
           <button v-if="n.kind!=='start'" class="port inlet" :class="{target:wire}" :data-id="n.id" :disabled="!!run" aria-label="Entrada" @pointerdown.stop @click="finish(n.id)"/>
@@ -129,7 +129,7 @@ defineExpose({focus});
 </template>
 <style scoped>
 .board{position:relative;min-width:0;background:var(--bg);overflow:hidden}
-.viewport{position:absolute;inset:0;overflow:auto}
+.viewport{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain}
 .plane{position:relative;transform-origin:top left;background:radial-gradient(circle,color-mix(in srgb,var(--muted) 34%,transparent) 1px,transparent 1.2px) 0 0/20px 20px;user-select:none}
 .lines{position:absolute;inset:0;fill:none;pointer-events:none}
 .stroke,.preview{stroke:#a5aaa7;stroke-width:2}

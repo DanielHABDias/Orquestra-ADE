@@ -3,7 +3,7 @@ import {computed,ref,nextTick} from "vue";
 import {invoke,Channel} from "@tauri-apps/api/core";
 import type {AgentProfile} from "./domain";
 import type {Delivery,Flow} from "./workflow";
-import {externalPrompt,advance,blank,canReturn,card,connect,labels,library,link,material,node,prompt,review,snapshot,validate,type Graph,type Library,type Run,type Edge,type Type} from "./graph";
+import {externalPrompt,advance,blank,canReturn,card,connect,labels,library,link,material,node,prompt,review,snapshot,validate,type Graph,type Library,type Run,type Edge,type Type,combine,type Card} from "./graph";
 import Icon from "./Icon.vue";
 import FlowCanvas from "./FlowCanvas.vue";
 const props=defineProps<{agents:AgentProfile[]}>();
@@ -23,9 +23,11 @@ const stateNames={paused:"Pausado",waiting:"Sua revisão",stopped:"Interrompido"
 const busy=ref(false),saving=ref(false),loaded=ref(false),error=ref(""),note=ref(""),requested=ref(false);
 const visits=computed(()=>run.value?.visits.filter(v=>edge.value?v.node===edge.value.from&&v.next===edge.value.to:v.node===selected.value).reverse()??[]);
 const human=computed(()=>!busy.value&&run.value?.state==="waiting"&&run.value.cursor===selected.value&&!edge.value);
-let interrupted=false,call="";
+let interrupted=false;
+const calls=new Set<string>();
 type Preview={id:string;provider:string;model:string;name:string;instructions:string;task:string};
-const approval=ref<Preview>();
+const approvals=ref<Preview[]>([]);
+const approval=computed(()=>approvals.value[0]);
 const question=ref("");
 const dialogue=computed(()=>run.value?.chat?.filter(m=>m.node===selected.value)??[]);
 const author=computed(()=>{
@@ -34,21 +36,22 @@ const author=computed(()=>{
  const work=[...r.visits].reverse().find(v=>v.decision==="output"&&node(r,v.node)?.kind==="work");
  return local.value.find(a=>a.id===node(r,work?.node??"")?.agent);
 });
-const provider=(a:AgentProfile)=>({local:"Local",nim:"NVIDIA NIM",codex:"ChatGPT · Codex","claude-code":"Claude Code"} as Record<string,string>)[a.connection]??a.connection;
+const provider=(a:AgentProfile)=>({local:"Local",nim:"NVIDIA NIM",codex:"ChatGPT · Codex","claude-code":"Claude"} as Record<string,string>)[a.connection]??a.connection;
 async function decide(allow:boolean){
   const callId=approval.value?.id;
   if(!callId)return;
-  approval.value=undefined;
+  approvals.value=approvals.value.slice(1);
   try{await invoke("answer_tool",{callId,allow})}catch(e){error.value=String(e)}
 }
 async function step(agent:AgentProfile,task:string,review:boolean){
   const consent=new Channel<Preview>();
   const runId=crypto.randomUUID();
-  call=runId;
-  consent.onmessage=data=>{if(call===runId&&!interrupted)approval.value=data};
+  calls.add(runId);
+  let shown="";
+  consent.onmessage=data=>{if(calls.has(runId)&&!interrupted){shown=data.id;approvals.value=[...approvals.value,data]}};
   try{
     return await invoke<Delivery>("workflow_step",{agentId:agent.id,runId,task,review,connection:agent.connection,model:agent.model,consent});
-  }finally{approval.value=undefined;call=""}
+  }finally{calls.delete(runId);approvals.value=approvals.value.filter(a=>a.id!==shown)}
 }
 async function ask(){
   const r=run.value,a=author.value,text=question.value.trim();
@@ -134,7 +137,24 @@ function remove(){
 }
 async function stop(){
   interrupted=true;
-  if(call)try{await invoke("cancel_run",{runId:call})}catch(e){error.value=String(e)}
+  await cancelCalls();
+}
+async function cancelCalls(){
+  for(const runId of [...calls])try{await invoke("cancel_run",{runId})}catch(e){error.value=String(e)}
+}
+/** Runs every agent of this step at once. One failure stops the others and keeps the step open. */
+async function together(r:Run,n:Card,agents:AgentProfile[]){
+  const tasks=[n.task,...(n.extra??[]).map(e=>e.task)];
+  const jobs=agents.map((a,i)=>step(a,a.connection==="local"?prompt(r,tasks[i]):externalPrompt(r,tasks[i]),n.kind==="review"));
+  try{
+    const results=await Promise.all(jobs);
+    if(results.length===1)return results[0];
+    return {decision:"output",feedback:combine(results.map((d,i)=>({name:agents[i].name,text:d.feedback})))} as Delivery;
+  }catch(e){
+    await cancelCalls();
+    await Promise.allSettled(jobs);
+    throw e;
+  }
 }
 async function abandon(){
   if(!live.value||busy.value)return;
@@ -148,7 +168,7 @@ async function execute(action?:"approve"|"return"){
     try{
       if(!g.name.trim())throw Error("Dê um nome ao fluxo.");
       validate(g);
-      const missing=g.nodes.find(n=>["work","review"].includes(n.kind)&&!local.value.some(a=>a.id===n.agent));
+      const missing=g.nodes.find(n=>["work","review"].includes(n.kind)&&[n.agent,...(n.extra??[]).map(e=>e.agent)].some(id=>!local.value.some(a=>a.id===id)));
       if(missing)throw Error("Escolha um agente compatível em "+missing.title+".");
     }catch(e){error.value=String(e);return}
     g.runs.push(snapshot(g));changeView(g.runs.length-1);
@@ -175,10 +195,10 @@ async function execute(action?:"approve"|"return"){
       }
       await persist();
       if(interrupted)break;
-      const agent=local.value.find(a=>a.id===n.agent);
-      if(!agent)throw Error("Agente indisponível. Confira a conexão selecionada.");
-      const task=agent.connection==="local"?prompt(r):externalPrompt(r);
-      const result=await step(agent,task,n.kind==="review");
+      const team=[n.agent,...(n.kind==="work"?n.extra??[]:[]).map(e=>e.agent)].map(id=>local.value.find(a=>a.id===id));
+      if(team.some(a=>!a))throw Error("Agente indisponível. Confira a conexão selecionada.");
+      const agent={name:team.map(a=>a!.name).join(" + ")};
+      const result=await together(r,n,team as AgentProfile[]);
       if(result.decision==="return"&&!canReturn(r)){
         r.visits.push({node:n.id,owner:agent.name,input:material(r),output:material(r),note:result.feedback,decision:"return"});
         r.state="waiting";break;
@@ -194,7 +214,6 @@ async function execute(action?:"approve"|"return"){
       r.state="error";
     }
   }finally{
-    call="";
     if(interrupted&&r.state!=="done")r.state="stopped";
     select(r.cursor||r.visits.at(-1)?.node||"");
     try{await persist()}catch(e){error.value=String(e)}
@@ -248,7 +267,7 @@ async function execute(action?:"approve"|"return"){
       <section role="alertdialog" aria-label="Confirmar envio externo" class="step-preview">
         <h3>{{approval.name}} · {{approval.provider}}</h3><p>{{approval.model}}</p>
         <p>Confira a cota antes de autorizar esta consulta. Envie apenas material público ou sintético. Nenhum histórico ou anexo será incluído.</p>
-        <p v-if="approval.provider==='Claude Code'">Confirme apenas com o uso extra pago desativado na assinatura.</p>
+        <p v-if="approvals.length>1">Mais {{approvals.length-1}} envio(s) aguardam depois deste.</p>
         <details><summary>Instruções e skills enviadas</summary><pre>{{approval.instructions}}</pre></details>
         <pre class="external-task">{{approval.task}}</pre>
         <div class="actions"><button class="quiet-button decline-step" @click="decide(false)">Recusar</button><button class="primary-button allow-step" @click="decide(true)">Autorizar uma vez</button></div>
@@ -278,6 +297,16 @@ async function execute(action?:"approve"|"return"){
             <label>Entrega esperada<input v-model="current.expected" maxlength="280"/></label>
             <p v-if="review(current)">Direita · aprovar<br/>Inferior · devolver para ajuste</p>
           </template>
+          <template v-if="current.kind==='work'">
+            <fieldset v-for="(e,i) in current.extra??[]" :key="i" class="parallel">
+              <legend>Em paralelo</legend>
+              <label>Agente<select class="extra-agent" v-model="e.agent"><option value="">Escolher agente</option><option v-for="a in local" :key="a.id" :value="a.id">{{a.name}} · {{provider(a)}}</option></select></label>
+              <label>Mensagem ao agente<textarea class="extra-task" rows="3" maxlength="800" v-model="e.task"/></label>
+              <button type="button" class="quiet-button" @click="current.extra!.splice(i,1)">Retirar</button>
+            </fieldset>
+            <button type="button" class="quiet-button add-parallel" :disabled="(current.extra?.length??0)>=3" @click="(current.extra??=[]).push({agent:'',task:''})"><Icon name="plus"/> Agente em paralelo</button>
+            <p v-if="current.extra?.length">Todos recebem a mesma entrada. As entregas seguem juntas para o próximo nó.</p>
+          </template>
           <button class="quiet-button remove" @click="remove">Remover nó</button>
         </template>
         <template v-if="run">
@@ -287,6 +316,7 @@ async function execute(action?:"approve"|"return"){
           </div>
           <template v-if="current?.id===run.cursor">
             <p>{{current.task}} {{current.input}} {{current.expected}}</p>
+            <p v-for="(e,i) in current.extra??[]" :key="i">Em paralelo, {{local.find(a=>a.id===e.agent)?.name}}. {{e.task}}</p>
             <strong>Entrada</strong><pre class="review-input">{{material(run)}}</pre>
             <template v-if="human">
               <p v-if="!canReturn(run)">{{link(run,run.cursor,true)?'Limite de devoluções atingido.':'Sem ligação de devolução.'}} Aprove ou encerre.</p>
@@ -353,6 +383,8 @@ input,select,textarea{width:100%;min-width:0;font:inherit;font-size:13px;font-we
 textarea{resize:vertical;line-height:1.55}
 .name{background:none;border-color:transparent;font-size:17px;font-weight:650;width:min(340px,32vw)}
 .name:enabled:hover{border-color:var(--line)}
+.parallel{display:grid;gap:10px;margin:0;padding:10px 12px 12px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.parallel legend{padding:0 5px;font-size:12px;font-weight:600;color:var(--muted)}
 .history{width:auto;max-width:180px;font-size:12px}
 .actions>*{flex:1}
 .visit{border-top:1px solid var(--line);padding-top:14px;display:grid;gap:8px;font-size:12px}

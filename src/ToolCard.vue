@@ -17,7 +17,7 @@ const names: Record<string, [string, string]> = {
   open_application: ["Abrir aplicativo", "apps"],
   open_app: ["Abrir aplicativo", "apps"],
   capture_screen: ["Capturar a tela", "screen"],
-  claude_code_prompt: ["Autorizar envio ao Claude Code", "lock"],
+  claude_code_prompt: ["Autorizar envio ao Claude", "lock"],
   nim_prompt: ["Autorizar envio à NVIDIA", "lock"],
   team_prompt: ["Autorizar trabalho da equipe", "users"],
   somar: ["Soma local", "cpu"],
@@ -25,6 +25,8 @@ const names: Record<string, [string, string]> = {
   delegate_codex: ["Enviar tarefa ao ChatGPT via Codex", "users"],
   delegate_agent: ["Delegar a um agente", "users"],
   delegate_to_agent: ["Delegar a um agente", "users"],
+  google_mail: ["Consultar o Gmail", "search"],
+  google_calendar: ["Consultar o Google Agenda", "clock"],
   create_agent: ["Criar agente", "users"],
   agent_activity: ["Consultar atividade da equipe", "users"],
   atlas_reader: ["Leitor isolado do Atlas", "book"],
@@ -90,7 +92,7 @@ const opens = computed(() => ["open_application", "open_app"].includes(a.value.n
     </p>
     <p v-if="a.status === 'pending' && a.name === 'delegate_agent'" class="tool-reason">
       A tarefa e as instruções do agente, incluindo skills, serão enviadas sem memória, histórico ou anexos.
-      <template v-if="a.args.connection === 'claude-code'">Confirme somente se o uso extra pago estiver desativado na assinatura Claude.</template>
+      <template v-if="a.args.connection === 'claude-code'">Usa os limites da sua assinatura Claude.</template>
     </p>
     <p v-if="a.status === 'pending' && a.name === 'delegate_codex'" class="tool-reason">
       O ChatGPT receberá a tarefa e as instruções do agente, incluindo skills, via Codex. Usa os limites da sua conta.

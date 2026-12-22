@@ -51,8 +51,8 @@ const templates: (Partial<AgentProfile> & { hint: string })[] = [
       "Só cite fonte que recebeu. Não invente números."),
   },
   {
-    name: "Programador", specialty: "Código e correções", avatar: "pixel", connection: "codex", model: "auto",
-    hint: "Trabalha em uma pasta de projeto pelo Codex",
+    name: "Programador", specialty: "Código e correções", avatar: "pixel", connection: "claude-code", model: "sonnet",
+    hint: "Trabalha em uma pasta de projeto pelo Claude",
     description: "Lê, altera e testa código na pasta de trabalho.",
     instructions: sheet(
       "Você é programador. Resolve a causa do problema com a menor mudança que funciona.",

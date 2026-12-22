@@ -1,7 +1,9 @@
 import type {Flow,Step,Delivery} from "./workflow";
 export const labels={start:"Início",work:"Chat",human:"Revisão manual",review:"Agente revisor",end:"Fim"};
 export type Type=keyof typeof labels;
-export type Card=Omit<Step,"kind">&{kind:Type; id:string; x:number; y:number};
+/** Same step, other agents, at the same time. Their deliveries travel together. */
+export type Extra={agent:string;task:string};
+export type Card=Omit<Step,"kind">&{kind:Type; id:string; x:number; y:number; extra?:Extra[]};
 export type Edge={from:string;to:string;back:boolean};
 export type Visit={
   node:string; owner:string; input:string; output:string; note:string;
@@ -45,6 +47,9 @@ export function validate(l:Layout){
     if(!n.title.trim())throw Error("Dê um nome ao nó.");
     if(n.kind==="end")break;
     if((n.kind==="work"||n.kind==="review")&&(!n.agent||!n.task.trim()))throw Error("Escolha agente e tarefa em "+n.title+".");
+    const extra=n.kind==="work"?n.extra??[]:[];
+    if(extra.some(e=>!e.agent||!e.task.trim()))throw Error("Escolha agente e tarefa de cada trabalho em paralelo de "+n.title+".");
+    if(new Set([n.agent,...extra.map(e=>e.agent)]).size!==extra.length+1)throw Error("Use agentes diferentes no trabalho em paralelo de "+n.title+".");
     const back=link(l,n.id,true);
     if(back&&(!review(n)||!seen.has(back.to)||node(l,back.to)?.kind!=="work"))throw Error("Conecte a devolução a um Chat anterior.");
     const target=node(l,link(l,n.id)?.to??"");
@@ -55,7 +60,7 @@ export function validate(l:Layout){
 }
 export function snapshot(g:Graph):Run{
   const {nodes,edges,brief,limit}=g;
-  return {nodes:nodes.map(n=>({...n})),edges:edges.map(e=>({...e})),brief,limit,
+  return {nodes:nodes.map(n=>n.extra?{...n,extra:n.extra.map(e=>({...e}))}:{...n}),edges:edges.map(e=>({...e})),brief,limit,
     cursor:nodes.find(n=>n.kind==="start")!.id,visits:[],state:"paused",time:Date.now()};
 }
 export const latest=(r:Run)=>[...r.visits].reverse().find(v=>v.decision!=="failed");
@@ -75,10 +80,12 @@ export function advance(r:Run,id:string,d:Delivery,owner:string){
   r.cursor=next??"";
   r.state=next?"paused":"done";
 }
-export function prompt(r:Run){
+export const combine=(parts:{name:string;text:string}[])=>
+  parts.length===1?parts[0].text:parts.map(p=>"## "+p.name+"\n"+p.text).join("\n\n");
+export function prompt(r:Run,task=node(r,r.cursor)!.task){
   const n=node(r,r.cursor)!;
   const prev=latest(r);
-  const context=["Etapa: "+n.title,"Tarefa: "+n.task,n.expected&&"Entrega esperada: "+n.expected,
+  const context=["Etapa: "+n.title,"Tarefa: "+task,n.expected&&"Entrega esperada: "+n.expected,
     "Pedido inicial: "+r.brief,n.input&&"Insumos: "+n.input].filter(Boolean).join("\n");
   const current=["Entrega atual:",material(r),prev?.decision==="approve"&&"Parecer de aprovação: "+prev.note,
     prev?.decision==="return"&&"Revise a entrega completa aplicando esta correção: "+prev.note].filter(Boolean).join("\n");
@@ -121,9 +128,9 @@ export function flowRequest(text:string){
   if(!hit)return undefined;
   return hit[1].replace(/(?:,?\s+por favor)?[.!?]?$/iu,"").trim().replace(/^[“"](.+)[”"]$/u,"$1");
 }
-export function externalPrompt(r:Run){
+export function externalPrompt(r:Run,task=node(r,r.cursor)!.task){
   const n=node(r,r.cursor)!;
   const last=latest(r);
-  return ["Tarefa: "+n.task,n.expected&&"Entrega esperada: "+n.expected,n.input&&"Insumos: "+n.input,
+  return ["Tarefa: "+task,n.expected&&"Entrega esperada: "+n.expected,n.input&&"Insumos: "+n.input,
     last?.decision==="return"&&"Ajuste solicitado: "+last.note,"Entrega atual:",material(r)].filter(Boolean).join("\n");
 }

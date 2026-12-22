@@ -14,6 +14,8 @@ def say(**event):
     print(json.dumps(event, ensure_ascii=False), flush=True)
 
 
+# Typical requests as context. Unlike an initial prompt, they do not swallow the wake word.
+HINT = "Atlas, abra a calculadora. Atlas, aumente o volume. Atlas, que horas são? Atlas, me lembre."
 model = WhisperModel(sys.argv[1], device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
 say(kind="ready")
 before, burst = deque(maxlen=12), []
@@ -51,6 +53,6 @@ while True:
         continue
     say(kind="thinking")
     segments, _ = model.transcribe(audio, language="pt", beam_size=5, temperature=0.0, vad_filter=False,
-                                   condition_on_previous_text=False, without_timestamps=True)
+                                   condition_on_previous_text=False, without_timestamps=True, hotwords=HINT)
     text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.7)
     say(kind="text", text=text, start=started, end=ended)

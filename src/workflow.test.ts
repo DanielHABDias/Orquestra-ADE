@@ -49,7 +49,7 @@ it("starts empty and imports pending legacy work without running it",()=>{
   expect(canReturn(r)).toBe(true);
   expect(library(JSON.parse(JSON.stringify({version:2,graphs:[g]}))).graphs[0]).toEqual(g);
 });
-import {externalPrompt,flowRequest} from "./graph";
+import {combine,externalPrompt,flowRequest} from "./graph";
 it("opens only requests from Atlas by name",()=>{
   expect(flowRequest("Atlas, pode executar o fluxo Aviso interno?")).toBe("Aviso interno");
   expect(flowRequest("Rode o fluxo “Resumo”")).toBe("Resumo");
@@ -67,4 +67,19 @@ it("remote steps receive only the approved artifact and their own task",()=>{
   advance(r,human.id,{decision:"approve",feedback:"comentário privado"},"você");
   expect(r.cursor).toBe(final.id);
   expect(externalPrompt(r)).toBe("Tarefa: Resuma\nEntrega atual:\nAPROVADA");
+});
+it("parallel work needs distinct agents and travels as one delivery",()=>{
+  const {g,start,chat}=example();
+  chat.extra=[{agent:"a",task:"Outra parte"}];
+  expect(()=>validate(g)).toThrow("agentes diferentes");
+  chat.extra=[{agent:"c",task:" "}];
+  expect(()=>validate(g)).toThrow("em paralelo");
+  chat.extra=[{agent:"c",task:"Outra parte"}];
+  validate(g);
+  const r=snapshot(g);
+  chat.extra[0].task="mudou depois";
+  advance(r,start.id,{decision:"output",feedback:g.brief},"início");
+  expect(externalPrompt(r,r.nodes.find(n=>n.id===chat.id)!.extra![0].task)).toContain("Tarefa: Outra parte");
+  expect(combine([{name:"Ana",text:"x"}])).toBe("x");
+  expect(combine([{name:"Ana",text:"x"},{name:"Bia",text:"y"}])).toBe("## Ana\nx\n\n## Bia\ny");
 });

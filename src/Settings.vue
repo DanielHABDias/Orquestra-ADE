@@ -1,16 +1,24 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { PRINCIPAL_ID, type AppSettings } from "./domain";
 import {
-  checkClaudeCode, checkCodex, claudeModels, claudeStatus, cliChecking, cliStatus, codexStatus, nimAvailable, updateNim,
+  checkClaudeCode, checkCodex, claudeModels, claudeStatus, cliChecking, cliReady, cliSigningIn, cliStatus, signInClaude, codexStatus, nimAvailable, updateNim,
 } from "./connections";
 import { useSharedChat } from "./chat";
 import Icon from "./Icon.vue";
 const settings = defineModel<AppSettings>({ required: true });
 defineProps<{ dark: boolean }>();
 defineEmits<{ close: []; edit: []; workflows: []; memory: []; tools: []; diagnostics: []; theme: [] }>();
-const { current, profiles, desktop } = useSharedChat();
+const { current, profiles, desktop, saveProfile, profileWorking } = useSharedChat();
+const atlas = computed(() => profiles.value.find((p) => p.id === PRINCIPAL_ID));
+/** Atlas and every agent still on Codex, so one click moves the whole team. */
+const movable = computed(() =>
+  profiles.value.filter((p) => p.connection === "codex" || (p.id === PRINCIPAL_ID && p.connection !== "claude-code")),
+);
+async function moveToClaude() {
+  for (const p of [...movable.value]) if (!(await saveProfile({ ...p, connection: "claude-code", model: "sonnet" }))) break;
+}
 const settingError = ref("");
 const city = ref(settings.value.city);
 const reminders = ref<[number, string, string][]>([]);
@@ -138,15 +146,32 @@ function connectionToggle(event: Event) {
       <button class="quiet-button" @click="$emit('close')">Voltar à conversa</button>
     </header>
 
+    <h2 class="block-title">Conta Claude</h2>
+    <div class="settings-group claude-account">
+      <div class="setting">
+        <span><strong>{{ cliReady ? "Claude conectado" : "Conectar o Claude" }}</strong><small class="cli-status">{{ cliStatus }}</small></span>
+        <button v-if="cliReady" class="quiet-button cli-check" :disabled="cliChecking" @click="checkClaudeCode">Verificar</button>
+        <button v-else class="primary-button cli-login" :disabled="cliSigningIn || cliChecking || !desktop" @click="signInClaude">{{ cliSigningIn ? "Aguardando o navegador…" : "Entrar com Claude" }}</button>
+      </div>
+      <div v-if="cliReady && movable.length" class="setting">
+        <span><strong>Usar o Claude na equipe</strong><small>Troca o modelo de {{ movable.map((p) => p.name).join(", ") }}. Instruções, skills e histórico continuam iguais.</small></span>
+        <button class="quiet-button move-claude" :disabled="profileWorking" @click="moveToClaude">Trocar</button>
+      </div>
+    </div>
+
     <h2 class="block-title">Assistente</h2>
     <div class="settings-group">
       <label class="setting">
-        <span><strong>Modo assistente</strong><small>O Atlas encadeia ações, usa o computador e delega sem pedir a cada mensagem. Com o Nemotron, seus pedidos, a conversa recente e os resultados vão para a NVIDIA. Tela, arquivos, texto copiado e memórias continuam pedindo sua confirmação.</small></span>
+        <span><strong>Modo assistente</strong><small>O Atlas encadeia ações, usa o computador e delega sem pedir a cada mensagem. Seus pedidos, a conversa recente e os resultados vão para o provedor escolhido, Claude ou NVIDIA. Tela, arquivos, texto copiado e memórias continuam pedindo sua confirmação.</small></span>
         <span class="switch"><input type="checkbox" class="assistant-mode" :checked="settings.assistantMode" @change="toggle('assistant_mode', !settings.assistantMode)" /><span></span></span>
       </label>
-      <p v-if="settings.assistantMode && profiles.find((p) => p.id === PRINCIPAL_ID)?.connection !== 'nim'" class="hint inset">
-        O encadeamento de ações precisa do Nemotron. Escolha esse modelo no topo da conversa do Atlas. Com outros modelos, os comandos diretos continuam funcionando.
+      <p v-if="settings.assistantMode && !['nim', 'claude-code'].includes(atlas?.connection ?? '')" class="hint inset">
+        O encadeamento de ações precisa do Claude ou do Nemotron. Escolha um deles no topo da conversa do Atlas. Com outros modelos, os comandos diretos continuam funcionando.
       </p>
+      <label class="setting">
+        <span><strong>Gmail e Google Agenda</strong><small>O Atlas consulta e-mails e compromissos pelo Claude, só para leitura. Precisa do modo assistente, de um modelo Claude e dos conectores do Google ligados na sua conta em claude.ai.</small></span>
+        <span class="switch"><input type="checkbox" class="google-access" :checked="settings.google" @change="toggle('claude_google', !settings.google)" /><span></span></span>
+      </label>
       <label class="setting">
         <span><strong>Ler respostas em voz alta</strong><small>Usa a voz em português do Linux, sem internet.</small></span>
         <span class="switch"><input type="checkbox" :checked="settings.speak" @change="toggle('speak', !settings.speak)" /><span></span></span>
@@ -188,8 +213,6 @@ function connectionToggle(event: Event) {
           <dl>
             <dt>ChatGPT · Codex</dt>
             <dd>{{codexStatus}} <button class="quiet-button" @click="checkCodex">Verificar</button></dd>
-            <dt>Claude Code · assinatura</dt>
-            <dd class="cli-status">{{ cliStatus }} <button class="quiet-button cli-check" :disabled="cliChecking" @click="checkClaudeCode">Verificar</button></dd>
             <dt>Anthropic API · cobrança separada</dt>
             <dd>{{ claudeModels.length ? "Modelos disponíveis na conversa" : claudeStatus }}<br><code>ORQUESTRA_ANTHROPIC_API_KEY</code></dd>
             <dt>OpenAI API</dt>

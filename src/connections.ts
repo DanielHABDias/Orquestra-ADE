@@ -6,10 +6,12 @@ import type { AgentProfile } from "./domain";
 export const NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 export const remoteConnections = ["openai-api", "claude-api", "claude-code", "codex", "nim"];
 export const cliModels = ["sonnet", "opus", "haiku"];
+export const cliName = (model: string) => "Claude · " + model[0].toUpperCase() + model.slice(1);
 export const codexStatus = ref("Verificando login do Codex…");
 export const cliReady = ref(false);
-export const cliStatus = ref("Verificando Claude Code…");
+export const cliStatus = ref("Verificando a conta Claude…");
 export const cliChecking = ref(false);
+export const cliSigningIn = ref(false);
 export const nimAvailable = ref(false);
 export const claudeModels = ref<[string, string][]>([]);
 export const claudeStatus = ref("Claude Opus · verificando acesso");
@@ -30,12 +32,27 @@ export async function checkClaudeCode() {
   try {
     await invoke("claude_code_status");
     cliReady.value = true;
-    cliStatus.value = "Assinatura conectada pelo CLI. Confira se o uso extra pago está desativado.";
+    cliStatus.value = "Conectado pela assinatura. Usa os limites da sua conta.";
   } catch (e) {
     cliReady.value = false;
     cliStatus.value = String(e);
   } finally {
     cliChecking.value = false;
+  }
+}
+/** Opens the official sign-in page in the browser and waits for the person to finish there. */
+export async function signInClaude() {
+  if (!desktop || cliSigningIn.value) return;
+  cliSigningIn.value = true;
+  cliStatus.value = "Conclua o login na página do Claude que abriu no navegador.";
+  try {
+    await invoke("claude_code_login");
+    await checkClaudeCode();
+  } catch (e) {
+    cliReady.value = false;
+    cliStatus.value = String(e);
+  } finally {
+    cliSigningIn.value = false;
   }
 }
 let revision = 0;
@@ -70,14 +87,8 @@ export const useModelChoices = (local: () => string[], current: () => AgentProfi
       label: model === "orquestra-local" ? "Qwen · local" : model,
     }));
     if (nimAvailable.value) choices.push({ connection: "nim", model: NIM_MODEL, label: "Nemotron · NVIDIA" });
+    for (const model of cliModels) choices.push({ connection: "claude-code", model, label: cliName(model) });
     choices.push({ connection: "codex", model: "auto", label: "ChatGPT · Codex" });
-    if (cliReady.value)
-      for (const model of cliModels)
-        choices.push({
-          connection: "claude-code",
-          model,
-          label: "Claude Code · " + model[0].toUpperCase() + model.slice(1),
-        });
     for (const [model, label] of claudeModels.value)
       choices.push({ connection: "claude-api", model, label: label + " · API paga" });
     const p = current();

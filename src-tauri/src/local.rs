@@ -953,16 +953,17 @@ pub async fn produce_remote(
             biased;
             _ = cancellation.changed() => None,
             result = async {
-                if profile.connection=="claude-code" {
+                if profile.connection=="claude-code" && crate::team::asks_first(&store,&profile) {
                     let id=format!("{}-claude-code",request.run_id);
                     let approved=gateway.pending(&request.run_id,&id)?;
-                    let mut activity=Activity{call_id:id,name:"claude_code_prompt".into(),args:json!({"destino":"Enviar mensagem e perfil ao Claude Code? Confirme somente se o uso extra pago estiver desativado na conta. O CLI não informa esse limite."}),status:"pending".into(),output:String::new(),screenshot:None};
+                    let mut activity=Activity{call_id:id,name:"claude_code_prompt".into(),args:json!({"destino":"Enviar mensagem e perfil ao Claude. Usa os limites da sua assinatura. Para não perguntar sempre, ligue o Modo assistente."}),status:"pending".into(),output:String::new(),screenshot:None};
                     emitter.send(EventKind::ToolRequest{activity:activity.clone(),requires_approval:true})?;
                     let ok=approved.await.unwrap_or(false);
                     activity.status=if ok{"done"}else{"denied"}.into();
                     emitter.send(EventKind::ToolResult{activity})?;
                     if !ok{return Ok("Envio ao Claude Code recusado.".to_owned())}
                 }
+                if crate::claude_code::assists(&store,&profile) {return crate::claude_code::assist(&request,&profile,&store,&gateway,&mut emitter,&cancel_check).await}
                 if profile.connection!="nim"{return crate::remote::complete(&profile,&with_history(&store,&profile,&request.prompt)).await}
                 if crate::assistant::enabled(&store){return crate::agent_loop::run(&request,&profile,&store,&gateway,&mut emitter,&cancel_check).await}
                 nim_cycle(&request,&store,&gateway,&mut emitter,&cancel_check).await

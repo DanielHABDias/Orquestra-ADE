@@ -49,7 +49,7 @@ else:
     text=sys.stdin.read()
     assert 'MARCA-B' in text and 'MARCA-A' not in text and 'MEMORIA-' not in text and 'NUNCA-ENVIAR' not in text
     assert 'três pontos' in text and 'resuma a frase' in text
-    print(json.dumps(dict(is_error=False,subtype='success',result='Claude simulado com resumo.')))
+    print(json.dumps(dict(type='result',is_error=False,subtype='success',result='Claude simulado com resumo.')))
 """)
     cli.chmod(0o700)
     env['HOME']=str(folder)

@@ -3,7 +3,7 @@
 ## Atlas
 
 - **Comandos diretos**, sem modelo: hora, clima, lembretes, volume, brilho, mídia, bloqueio de tela, estado do computador, memória, busca de arquivos, sites, resumo do dia e leitura da tela.
-- **Modo assistente** (Configurações, desligado de fábrica): com o Nemotron, o Atlas encadeia até 16 etapas de ferramentas (`agent_loop.rs`). A conversa recente e os resultados vão para a NVIDIA.
+- **Modo assistente** (Configurações, desligado de fábrica): com o Claude ou o Nemotron, o Atlas encadeia ferramentas (`agent_loop.rs`). A conversa recente e os resultados vão para o provedor escolhido. Ver [Claude pela assinatura](integracoes-atlas.md#claude-pela-assinatura).
 - **Controle de janelas** (`pilot.rs`, `pilot.py`): lê botões e campos pela acessibilidade do Linux, clica e escreve sem mover o mouse. Uma autorização por aplicativo em cada tarefa. Enviar, apagar, comprar, Enter e similares sempre perguntam. Campos de senha são recusados.
 - **Mãos livres** (`voice.rs`, `listen.py`): escuta local, palavra “Atlas”, resposta falada e “Atlas, pare”.
 
@@ -15,6 +15,8 @@ Pedem confirmação: tela, arquivos, texto copiado, memórias e qualquer ação 
 - **Skills**: importe um `SKILL.md` ou procure os do Claude Code e do Codex no computador. São texto. Não executam nada nem dão permissões.
 - **Subagentes** (`team.rs`): um líder divide o pedido em até seis tarefas por etapas, roda cada etapa em paralelo, repassa as entregas à próxima e consolida. Podem ser salvos ou temporários, com um só nível. O painel Equipe mostra tarefa, estado e entrega.
 - **Delegação**: “Peça à Lina: …” ou `@Lina …` na conversa do Atlas.
+- **Conversa em grupo**: `@Lina @Nico qual título é melhor?`. Cada um responde na ordem, lendo os anteriores. Até seis agentes.
+- **Claude com pasta de trabalho**: lê, altera e roda comandos só naquela pasta, isolado e sem internet.
 - **Codex com pasta de trabalho**: lê, altera e executa somente no isolamento `workspace-write` daquela pasta.
 - **Rotinas**: rodam no horário com o aplicativo aberto. Atraso maior que uma hora espera a próxima vez.
 - **Fluxos**: ver [fluxos.md](fluxos.md).
@@ -29,4 +31,4 @@ Pedem confirmação: tela, arquivos, texto copiado, memórias e qualquer ação 
 python3 scripts/smoke-assistente.py --calculator
 ```
 
-Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. Sem `--calculator`, cobre equipe, skills, rotinas e telas.
+Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. Sem opções, cobre equipe, grupo, skills, rotinas, rolagem e telas. Com `--claude`, usa o CLI instalado contra uma API simulada e testa ferramentas, isolamento da pasta e fluxo em paralelo.

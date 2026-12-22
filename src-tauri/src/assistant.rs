@@ -13,6 +13,7 @@ use tokio::process::Command;
 pub const MODE: &str = "assistant_mode";
 pub const HISTORY: &str = "share_history";
 pub const CITY: &str = "city";
+pub const GOOGLE: &str = "claude_google";
 
 const TOOLS: [&str; 18] = [
     "get_weather",
@@ -1261,7 +1262,7 @@ pub fn dismiss_reminder(id: i64, store: tauri::State<'_, MemoryStore>) -> Result
 #[tauri::command]
 pub fn get_settings(store: tauri::State<'_, MemoryStore>) -> Value {
     let on = |k| store.setting(k).as_deref() == Some("1");
-    json!({"assistantMode":on(MODE),"shareHistory":on(HISTORY),"speak":on("speak"),"city":store.setting(CITY).unwrap_or_default()})
+    json!({"assistantMode":on(MODE),"shareHistory":on(HISTORY),"speak":on("speak"),"google":on(GOOGLE),"city":store.setting(CITY).unwrap_or_default()})
 }
 #[tauri::command]
 pub fn set_setting(
@@ -1270,7 +1271,7 @@ pub fn set_setting(
     store: tauri::State<'_, MemoryStore>,
 ) -> Result<(), String> {
     let valid = match key.as_str() {
-        MODE | HISTORY | "speak" => matches!(value.as_str(), "0" | "1"),
+        MODE | HISTORY | GOOGLE | "speak" => matches!(value.as_str(), "0" | "1"),
         CITY => value.chars().count() <= 80,
         _ => false,
     };
