@@ -182,6 +182,11 @@ export function useChat() {
         (m) => m.id === active.value?.messageId,
       );
       if (!message || !applyRunEvent(active.value, message, event)) return;
+      if (event.type === "tool_result" && event.activity.name === "create_agent" && event.activity.status === "done") {
+        void invoke<AgentProfile[]>("list_profiles")
+          .then((items) => { if (!disposed) profiles.value = items; })
+          .catch(() => { error.value = "O agente foi criado. Reabra o aplicativo para atualizar a lista."; });
+      }
       if (message.status !== "streaming") {
         if (event.type === "failed") error.value = event.message;
         active.value = null;
@@ -209,7 +214,7 @@ export function useChat() {
       await invoke("answer_tool", { callId, allow });
       for (const m of messages.value)
         for (const a of m.tools ?? [])
-          if (a.callId === callId) a.status = allow ? "running" : "denied";
+          if (a.callId === callId && a.status === "pending") a.status = allow ? "running" : "denied";
     } catch (cause) {
       error.value = String(cause);
     }
@@ -274,8 +279,18 @@ export function useChat() {
       indexing.value = false;
     }
   }
+  async function refreshProfiles() {
+    if (!desktop || disposed) return;
+    try {
+      const list = await invoke<AgentProfile[]>("list_profiles");
+      if (!disposed) profiles.value = list;
+    } catch {
+      // The current profile remains usable if a background refresh fails.
+    }
+  }
   onMounted(async () => {
     if (!desktop) return;
+    window.addEventListener("focus", refreshProfiles);
     try {
       profiles.value = await invoke<AgentProfile[]>("list_profiles");
       await selectAgent(PRINCIPAL_ID);
@@ -286,6 +301,7 @@ export function useChat() {
   });
   onUnmounted(() => {
     disposed = true;
+    window.removeEventListener("focus", refreshProfiles);
     if (active.value && acknowledged) void requestStop(active.value.runId);
   });
   return {

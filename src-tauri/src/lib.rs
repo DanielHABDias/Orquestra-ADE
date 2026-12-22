@@ -1,11 +1,21 @@
+mod claude_code;
+mod codex;
 mod delegate;
+mod desktop;
 mod embedding;
+mod export;
+mod folder;
 mod local;
 mod media;
 mod memory;
+mod nim;
 mod profile;
+mod reader;
+mod remote;
 mod runtime;
+mod search;
 mod tools;
+mod workflow;
 
 use memory::{MemoryNote, MemoryStore, SavedMessage};
 use profile::AgentProfile;
@@ -38,9 +48,55 @@ async fn start_run(
         return Err("A conversa não pertence a este agente.".into());
     }
     let store = memory.scoped(&request.agent_id)?;
-    let profile = store.profile(&request.agent_id)?;
+    let mut profile = store.profile(&request.agent_id)?;
+    if profile.draft {
+        return Err("Revise e salve o rascunho antes de usar este agente.".into());
+    }
     if !["mock", "local"].contains(&request.engine.as_str()) {
         return Err("Selecione execução local ou demonstração.".into());
+    }
+    // Keep explicit desktop and search actions local even after a chat model switch.
+    if profile.id == profile::PRINCIPAL_ID
+        && remote::configured(&profile)
+        && !(profile.connection == "nim" && nim::Operation::requested(&request.prompt).is_some())
+        && request.attachment.is_none()
+        && (search::requested_query(&request.prompt).is_some()
+            || desktop::route(&request.prompt, &store.profiles()?)?.is_some()
+            || request
+                .prompt
+                .trim()
+                .to_lowercase()
+                .starts_with("salve a resposta do "))
+    {
+        if profile.connection == "nim"
+            && desktop::route(&request.prompt, &store.profiles()?)?
+                .is_some_and(|(tool, _)| tool == "open_application")
+        {
+            return Err("Escolha pelo nome exato um aplicativo instalado pelo sistema.".into());
+        }
+        profile.connection = "local".into();
+        profile.model = "orquestra-local".into();
+    }
+    if request.engine == "local" && remote::configured(&profile) {
+        if request.attachment.is_some() {
+            return Err("Anexos permanecem disponíveis apenas para agentes locais.".into());
+        }
+        let cancellation = manager.register(&request)?;
+        let manager = manager.inner().clone();
+        let remote_gateway = gateway.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            local::produce_remote(
+                request,
+                cancellation,
+                manager,
+                profile,
+                remote_gateway,
+                store,
+                |event| on_event.send(event).map_err(|_| ()),
+            )
+            .await;
+        });
+        return Ok(());
     }
     if request.engine == "local" && profile.connection != "local" {
         return Err(format!("A conexão {} ainda não está integrada. A configuração foi salva; nenhum outro modelo será usado no lugar.",profile.connection));
@@ -190,6 +246,18 @@ async fn run_tool(
     args: serde_json::Value,
     store: State<'_, MemoryStore>,
 ) -> Result<ToolOutput, String> {
+    if matches!(
+        name.as_str(),
+        "save_answer"
+            | "desktop_windows"
+            | "atlas_reader"
+            | "delegate_codex"
+            | "create_agent"
+            | "agent_activity"
+            | "delegate_agent"
+    ) {
+        return Err("Use a conversa do Atlas para trabalhar com a equipe.".into());
+    }
     let scoped = store.scoped(&agent_id)?;
     let profile = scoped.profile(&agent_id)?;
     tools::execute(profile, name, args, scoped).await
@@ -202,6 +270,10 @@ async fn extract_attachment(name: String, bytes: Vec<u8>) -> Result<String, Stri
         .map_err(|_| "Leitura interrompida.")?
 }
 
+#[tauri::command]
+fn recording_level(recorder: State<'_, media::Recorder>) -> u8 {
+    recorder.level()
+}
 #[tauri::command]
 fn start_recording(recorder: State<'_, media::Recorder>) -> Result<(), String> {
     recorder.start()
@@ -220,6 +292,58 @@ async fn transcribe_recording(recorder: State<'_, media::Recorder>) -> Result<St
         .map_err(|_| "Transcrição interrompida.")?
 }
 
+pub fn create_local_agent_from_stdin() -> Result<String, String> {
+    use std::{io::Read, path::PathBuf};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Draft {
+        name: String,
+        specialty: String,
+        instructions: String,
+    }
+    let mut input = Vec::new();
+    std::io::stdin()
+        .take(24_001)
+        .read_to_end(&mut input)
+        .map_err(|_| "Não foi possível ler o perfil.")?;
+    if input.len() > 24_000 {
+        return Err("Perfil grande demais.".into());
+    }
+    let draft: Draft = serde_json::from_slice(&input).map_err(|_| "Perfil inválido.")?;
+    if draft.instructions.trim().is_empty() || draft.instructions.chars().count() > 4000 {
+        return Err("Informe instruções de até 4.000 caracteres.".into());
+    }
+    let directory = if let Some(path) = std::env::var_os("ORQUESTRA_DATA_DIR") {
+        PathBuf::from(path)
+    } else {
+        let data_home = std::env::var_os("XDG_DATA_HOME")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })
+            .ok_or("Pasta de dados indisponível.")?;
+        data_home.join("com.orquestra.ade")
+    };
+    let store = MemoryStore::open(directory.join("experience.sqlite3"))?;
+    let atlas = store.profile(profile::PRINCIPAL_ID)?;
+    let model = if atlas.connection == "local" {
+        atlas.model
+    } else {
+        "orquestra-local".into()
+    };
+    Ok(delegate::create(
+        store,
+        &draft.name,
+        &draft.specialty,
+        &draft.instructions,
+        &model,
+        true,
+    )?
+    .text)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(RunManager::default())
@@ -235,6 +359,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            workflow::workflow_step,
+            workflow::workflow_load,
+            workflow::workflow_save,
             start_run,
             cancel_run,
             list_profiles,
@@ -245,11 +372,22 @@ pub fn run() {
             add_memory,
             delete_memory,
             local_status,
+            remote::claude_models,
+            claude_code::claude_code_status,
+            profile::local_skills,
+            codex::codex_status,
+            folder::atlas_folder,
+            nim::nim_reveal_key,
+            nim::nim_available,
+            nim::nim_vault_present,
+            nim::nim_save_key,
+            nim::nim_remove_key,
             embedding_status,
             index_memory,
             answer_tool,
             run_tool,
             extract_attachment,
+            recording_level,
             start_recording,
             cancel_recording,
             transcribe_recording

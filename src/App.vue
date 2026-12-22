@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, watch, onMounted, onUnmounted } from "vue";
+import {flowRequest} from "./graph";
 import { invoke } from "@tauri-apps/api/core";
 import { useChat } from "./chat";
 import { PRINCIPAL_ID, avatarChoices, type AgentProfile } from "./domain";
 import Avatar from "./Avatar.vue";
+import Workflow from "./Workflow.vue";
+const workflow=ref<InstanceType<typeof Workflow>>();
 import Icon from "./Icon.vue";
 import logo from "./assets/app-icon-rounded.svg";
 const {
@@ -47,7 +50,17 @@ const composer = ref<HTMLTextAreaElement>(),
   engineDialog = ref<HTMLDialogElement>(),
   toolsDialog = ref<HTMLDialogElement>();
 const editing = ref<AgentProfile | null>(null),
-  skillDraft = ref("");
+  localSkills = ref<[string,string,string][]>([]);
+const codexStatus=ref("Verificando login do Codex…");
+async function checkCodex(){
+  if(!desktop)return;
+  try {await invoke("codex_status");codexStatus.value="ChatGPT conectado pelo Codex CLI."}
+  catch(e){codexStatus.value=String(e)}
+}
+onMounted(async()=>{
+  if(desktop) localSkills.value=await invoke<[string,string,string][]>("local_skills");
+});
+
 const agentsOpen = ref(false),
   settingsOpen = ref(false),
   profileOpen = ref(false),
@@ -71,6 +84,8 @@ const sidebarGroups = computed(() => [
 ]);
 const openAgentMenu = ref<string>();
 const hasMessages = computed(() => messages.value.length > 0);
+const apiConnections = ["openai-api", "claude-api", "claude-code", "codex","nim"];
+const activeApi = computed(() => apiConnections.includes(current.value?.connection ?? ""));
 const canSend = computed(
   () =>
     desktop &&
@@ -78,10 +93,12 @@ const canSend = computed(
     canNavigate.value &&
     (!attachment.value || engine.value === "local") &&
     !!current.value &&
-    (engine.value === "mock" || current.value.connection === "local") &&
+    !current.value.draft &&
+    (engine.value === "mock" || current.value.connection === "local" || activeApi.value) &&
     draft.value.length <= (engine.value === "local" ? 4000 : 8000),
 );
 const toolNames: Record<string, string> = {
+  create_file:"Criar documento vazio", rename_file:"Renomear documento", find_file:"Localizar documento",
   list_directory: "Listar uma pasta",
   read_file: "Ler um arquivo",
   web_search: "Pesquisar na internet",
@@ -89,7 +106,16 @@ const toolNames: Record<string, string> = {
   list_applications: "Listar aplicativos",
   open_application: "Abrir aplicativo",
   capture_screen: "Capturar a tela",
+  claude_code_prompt: "Autorizar envio ao Claude Code",
+  somar: "Soma local",
+  nim_prompt:"Autorizar envio à NVIDIA",
+  save_answer: "Salvar resposta em arquivo novo",
+  delegate_codex: "Enviar tarefa ao ChatGPT via Codex",
+  atlas_reader: "Leitor isolado do Atlas",
+  desktop_windows: "Janelas do Linux",
   delegate_agent: "Delegar a um agente",
+  create_agent: "Criar agente",
+  agent_activity: "Consultar atividade da equipe",
 };
 const tool = ref("list_directory"),
   toolInput = ref(""),
@@ -128,6 +154,12 @@ async function submit() {
   if (!canSend.value) return;
   follow.value = true;
   const prompt = draft.value.trim() || "Leia o anexo e me diga o que ele contém.";
+  const flowCommand=flowRequest(prompt);
+  if(flowCommand!==undefined && !attachment.value && current.value?.id===PRINCIPAL_ID){
+    draft.value="";
+    await workflow.value?.open(flowCommand);
+    return;
+  }
   if (await send(prompt, attachment.value)) {
     draft.value = "";
     attachment.value = undefined;
@@ -159,10 +191,33 @@ async function attachFile(event: Event) {
   }
 }
 
+const audioBars=ref<number[]>(Array(56).fill(0));
+const elapsed=ref(0);
+let levelTimer: ReturnType<typeof setInterval> | undefined;
+function stopMeter(){
+  clearInterval(levelTimer);
+  clearTimeout(captureTimer);
+}
+onUnmounted(stopMeter);
+function startMeter(){
+  const start=performance.now();
+  elapsed.value=0;
+  audioBars.value=Array(56).fill(0);
+  let polling=false;
+  levelTimer=setInterval(async()=>{
+    elapsed.value=Math.floor((performance.now()-start)/1000);
+    if(polling)return;
+    polling=true;
+    try {
+      const level=await invoke<number>("recording_level");
+      audioBars.value=[...audioBars.value.slice(1),level];
+    }catch{clearInterval(levelTimer)}finally{polling=false}
+  },90);
+}
 async function toggleRecording() {
   mediaError.value = "";
   if (mediaState.value === "recording") {
-    clearTimeout(captureTimer);
+    stopMeter();
     mediaState.value = "transcribing";
     try {
       const text = await invoke<string>("transcribe_recording");
@@ -183,6 +238,7 @@ async function toggleRecording() {
     try {
       await invoke("start_recording");
       mediaState.value = "recording";
+      startMeter();
       captureTimer = setTimeout(() => void toggleRecording(), 60_000);
     } catch (cause) {
       mediaError.value = String(cause);
@@ -192,7 +248,8 @@ async function toggleRecording() {
 }
 
 async function cancelRecording() {
-  clearTimeout(captureTimer);
+  stopMeter();
+  mediaState.value="starting";
   try {
     await invoke("cancel_recording");
   } catch (cause) {
@@ -240,7 +297,19 @@ function leaveAgentRow(event: FocusEvent) {
   if (!row.contains(event.relatedTarget as Node | null)) openAgentMenu.value = undefined;
 }
 
+const folderPath=ref(""), folderGranted=ref(""), folderError=ref(""),folderBusy=ref(false)
+async function changeFolder(value:string|null){
+  folderBusy.value=true
+  folderError.value=""
+  try {
+    folderGranted.value=await invoke<string>("atlas_folder",{value})
+    folderPath.value=folderGranted.value
+  } catch(e){folderError.value=String(e)}
+  finally{folderBusy.value=false}
+}
 function showSettings() {
+  void checkCodex();
+  void changeFolder(null)
   openAgentMenu.value = undefined;
   agentsOpen.value = false;
   profileOpen.value = false;
@@ -264,6 +333,7 @@ async function editProfile(profile?: AgentProfile) {
         name: "",
         specialty: "",
         description: "",
+        draft: false,
         avatar: "puff",
         instructions: "",
         connection: "local",
@@ -277,7 +347,7 @@ async function editProfile(profile?: AgentProfile) {
         },
         skillIds: [],
       };
-  skillDraft.value = editing.value!.skillIds.join(", ");
+  if(editing.value?.connection==="codex")void checkCodex();
   profileOpen.value = true;
   await nextTick();
   const input = document.getElementById(
@@ -286,25 +356,155 @@ async function editProfile(profile?: AgentProfile) {
   input?.focus();
   input?.select();
 }
+const cliReady = ref(false);
+const cliStatus = ref("Verificando Claude Code…");
+const cliChecking = ref(false);
+const cliModels = ["sonnet","opus","haiku"];
+async function checkClaudeCode() {
+  if (!desktop || cliChecking.value) return;
+  cliChecking.value = true;
+  try {
+    await invoke("claude_code_status");
+    cliReady.value = true;
+    cliStatus.value = "Assinatura conectada pelo CLI. Confira se o uso extra pago está desativado.";
+  } catch (e) {
+    cliReady.value = false;
+    cliStatus.value = String(e);
+  } finally { cliChecking.value = false; }
+}
+onMounted(checkClaudeCode);
+const nimAvailable=ref(false);
+const revealNode = ref<HTMLElement>();
+const showingKey = ref(false);
+const requestingKey = ref(false);
+const revealError = ref(false);
+let revealTimer: number | undefined;
+let revealSequence = 0;
+function conceal() {
+  ++revealSequence;
+  window.clearTimeout(revealTimer);
+  if (revealNode.value) revealNode.value.textContent = "";
+  showingKey.value = requestingKey.value = revealError.value = false;
+}
+async function toggleKey(event: MouseEvent) {
+  if (!event.isTrusted) return;
+  if (showingKey.value || requestingKey.value) return conceal();
+  const button = event.currentTarget as HTMLButtonElement;
+  button.focus();
+  if (!document.hasFocus() || !vaultPresent.value || vaultBusy.value) return;
+  const id = ++revealSequence;
+  requestingKey.value = true;
+  revealError.value = false;
+  try {
+    const secret = await invoke<string>("nim_reveal_key");
+    if (id !== revealSequence) return;
+    if (document.activeElement !== button || !document.hasFocus() || !revealNode.value || !button.closest("details[open]")) return conceal();
+    revealNode.value.textContent = secret;
+    showingKey.value = true;
+    revealTimer = window.setTimeout(conceal, 10000);
+  } catch {
+    if (id === revealSequence) revealError.value = true;
+  } finally { if (id === revealSequence) requestingKey.value = false; }
+}
+watch([settingsOpen,profileOpen],conceal,{flush:"sync"});
+onMounted(() => {
+  window.addEventListener("blur",conceal);
+  document.addEventListener("visibilitychange",conceal);
+});
+onUnmounted(() => {
+  conceal();
+  window.removeEventListener("blur",conceal);
+  document.removeEventListener("visibilitychange",conceal);
+});
+const nimField = ref<HTMLInputElement>();
+const vaultPresent = ref<boolean | null>(null);
+const vaultBusy = ref(false);
+const vaultError = ref("");
+const confirmRemoval = ref(false);
+let nimRevision = 0;
+async function updateAvailability() {
+  const revision = ++nimRevision;
+  const available = await invoke<boolean>("nim_available").catch(() => false);
+  if (revision === nimRevision) nimAvailable.value = available;
+}
+onMounted(() => { if (desktop) void updateAvailability(); });
+async function manageVault(action: "check" | "save" | "remove") {
+  if (!desktop || vaultBusy.value) return;
+  conceal();
+  vaultBusy.value = true;
+  vaultError.value = "";
+  confirmRemoval.value = false;
+  try {
+    if (action === "save") {
+      const input = nimField.value;
+      if (!input?.value.trim()) {
+        vaultError.value = "Cole a chave antes de salvar.";
+        return;
+      }
+      const saved = invoke<void>("nim_save_key", { value: input.value });
+      input.value = "";
+      await saved;
+    } else if (action === "remove") {
+      await invoke<void>("nim_remove_key");
+    }
+    vaultPresent.value = await invoke<boolean>("nim_vault_present");
+    await updateAvailability();
+  } catch (error) {
+    vaultPresent.value = null;
+    vaultError.value = typeof error === "string" && error.startsWith("Confira a chave")
+      ? "Confira a chave e tente novamente."
+      : "Cofre do Linux indisponível ou bloqueado. Desbloqueie o cofre e tente novamente.";
+  } finally {
+    if (nimField.value) nimField.value.value = "";
+    vaultBusy.value = false;
+  }
+}
+function connectionToggle(event: Event) {
+  conceal();
+  confirmRemoval.value = false;
+  if (nimField.value) nimField.value.value = "";
+  if ((event.target as HTMLDetailsElement).open) void manageVault("check");
+}
+const claudeModels = ref<[string,string][]>([]);
+const claudeStatus = ref("Claude Opus · verificando acesso");
+onMounted(async () => {
+  if (!desktop) return;
+  try {
+    claudeModels.value = await invoke<[string,string][]>("claude_models");
+    claudeStatus.value = "Claude Opus · indisponível nesta conta";
+  } catch (e) { claudeStatus.value = String(e); }
+});
+const modelChoices = computed(() => {
+  type Choice = Pick<AgentProfile,"connection"|"model"> & {label:string};
+  const choices: Choice[] = [...new Set([...localModels.value,"orquestra-local"])].map(model=>({
+    connection:"local", model, label:model==="orquestra-local"?"Qwen · local":model
+  }));
+  if (cliReady.value) for (const model of cliModels)
+    choices.push({connection:"claude-code",model,label:"Claude Code · "+model[0].toUpperCase()+model.slice(1)});
+  choices.push({connection:"codex",model:"auto",label:"ChatGPT · Codex"});
+  if(nimAvailable.value) choices.push({connection:"nim",model:"nvidia/nemotron-3.5-super-vl-120b-a12b",label:"Nemotron · NVIDIA"});
+  for (const [model,label] of claudeModels.value)
+    choices.push({connection:"claude-api",model,label:label+" · API paga"});
+  const p = current.value;
+  if (p && !choices.some(c=>c.connection===p.connection && c.model===p.model))
+    choices.push({connection:p.connection,model:p.model,label:p.model});
+  return choices;
+});
+const choiceKey = (p:Pick<AgentProfile,"connection"|"model">) => p.connection==="local" ? p.model : p.connection+":"+p.model;
 async function changeModel(event: Event) {
   const select = event.target as HTMLSelectElement;
   const profile = current.value;
-  if (!profile || profile.id === PRINCIPAL_ID || profile.connection !== "local") return;
-  const model = select.value;
-  if (!localModels.value.includes(model) || model === profile.model) return;
-  if (!(await saveProfile({ ...profile, model }))) select.value = profile.model;
+  const choice = modelChoices.value.find(c=>choiceKey(c)===select.value);
+  if (!profile || !choice || choiceKey(profile)===select.value) return;
+  if (!(await saveProfile({ ...profile, model:choice.model, connection:choice.connection }))) select.value = choiceKey(profile);
 }
 async function submitProfile() {
   if (!editing.value) return;
   editing.value.name = editing.value.name.trim();
   editing.value.specialty = editing.value.specialty.trim();
   editing.value.description = editing.value.description.trim();
-  editing.value.skillIds = skillDraft.value
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
   const previousId = selectedId.value;
-  if (await saveProfile(editing.value)) {
+  if (await saveProfile({ ...editing.value, draft: false })) {
     if (selectedId.value !== previousId) {
       draft.value = "";
       attachment.value = undefined;
@@ -428,7 +628,8 @@ watch(
                   <Avatar :avatar="agent.avatar" aria-hidden="true" />
                   <span class="sidebar-agent-label">
                     <strong>{{ agent.name }}</strong>
-                    <small v-if="agent.specialty">{{ agent.specialty }}</small>
+                    <small v-if="agent.draft">Rascunho</small>
+                    <small v-else-if="agent.specialty">{{ agent.specialty }}</small>
                   </span>
                 </button>
                 <button
@@ -466,6 +667,7 @@ watch(
         </button>
       </footer>
     </aside>
+    <Workflow ref="workflow" :agents="agents" @closed="selectAgent(selectedId)" />
     <main class="main">
       <header v-if="conversationOpen" class="topbar">
         <span class="conversation-identity">
@@ -474,22 +676,23 @@ watch(
         </span>
         <div class="conversation-actions">
           <select
-            v-if="current && selectedId !== PRINCIPAL_ID && current.connection === 'local'"
+            v-if="current && !current.draft"
             class="agent-model"
-            aria-label="Modelo do agente"
-            :value="current.model"
-            :disabled="busy || profileWorking || mediaState !== 'idle' || !localModels.some((model) => model !== current?.model)"
+            aria-label="Modelo da conversa"
+            :value="choiceKey(current)"
+            :disabled="busy || profileWorking || mediaState !== 'idle' || !!attachment"
             @change="changeModel"
           >
-            <option v-if="!localModels.includes(current.model)" :value="current.model">{{ current.model }}</option>
-            <option v-for="model in localModels" :key="model" :value="model">{{ model }}</option>
+            <option v-for="choice in modelChoices" :key="choiceKey(choice)" :value="choiceKey(choice)">{{ choice.label }}</option>
+            <option v-if="!cliReady && !claudeModels.some(([id])=>id.includes('opus'))" disabled>Opus · indisponível</option>
           </select>
 
         </div>
       </header>
       <section v-if="agentsOpen && !profileOpen" class="agent-directory" aria-labelledby="agents-title">
         <header>
-          <h1 id="agents-title">Agentes</h1>
+          <h1 id="agents-title" style="margin-right:auto">Agentes</h1>
+          <button class="quiet-button workflow-open" :disabled="busy || !desktop" @click="workflow?.open()">Fluxos</button>
           <button class="primary-button new-agent" :disabled="busy || !desktop" @click="editProfile()">
             <Icon name="plus" /> Criar agente
           </button>
@@ -571,8 +774,25 @@ watch(
                               : "Não concluído"
                     }}</small>
                   </div>
-                  <p class="tool-arguments">
+                  <template v-if="activity.name === 'save_answer'">
+                    <p class="tool-arguments">{{ activity.args.path }}</p>
+                    <pre v-if="activity.status === 'pending'" style="max-height: 220px; overflow: auto; white-space: pre-wrap">{{ activity.args.content }}</pre>
+                  </template>
+                  <p v-else-if="activity.name === 'delegate_agent' || activity.name === 'delegate_codex'" class="tool-arguments">
+                    {{ activity.args.provider }} · {{ activity.args.agent || profiles.find(p => p.id === activity.args.agentId)?.name || "Agente" }} · {{ activity.args.task }}
+                  </p>
+                  <p v-else class="tool-arguments">
                     {{ Object.values(activity.args).join(" · ") }}
+                  </p>
+                  <p v-if="activity.status === 'pending' && activity.name === 'web_search' && !activity.args.destino" class="inline-note">
+                    Envia a consulta acima ao Bing. Se necessário, consulta a Wikipédia em português.
+                  </p>
+                  <p v-if="activity.status==='pending' && activity.name==='delegate_agent'" class="inline-note">
+                    A tarefa e as instruções do agente, incluindo skills, serão enviadas sem memória, histórico ou anexos.
+                    <template v-if="activity.args.connection==='claude-code'">Confirme somente se o uso extra pago estiver desativado na assinatura Claude.</template>
+                  </p>
+                  <p v-if="activity.status === 'pending' && activity.name === 'delegate_codex'" class="inline-note">
+                    O ChatGPT receberá a tarefa e as instruções do agente, incluindo skills, via Codex. Usa os limites da sua conta.
                   </p>
                   <div
                     v-if="activity.status === 'pending'"
@@ -582,7 +802,7 @@ watch(
                       class="primary-button"
                       @click="answerTool(activity.callId, true)"
                     >
-                      Permitir esta ação</button
+                      {{activity.name==="open_application"?"Abrir aplicativo":"Permitir esta ação"}}</button
                     ><button
                       class="secondary-button"
                       @click="answerTool(activity.callId, false)"
@@ -629,7 +849,7 @@ watch(
           v-if="
             current &&
             engine !== 'mock' &&
-            !['local', 'mock'].includes(current.connection)
+            !['local', 'mock', ...apiConnections].includes(current.connection)
           "
           class="notice"
         >
@@ -641,7 +861,27 @@ watch(
           Abra o aplicativo desktop para acessar agentes, memória e ferramentas.
         </div>
         <p v-if="error || profileError || mediaError" class="error" role="alert">{{ error || profileError || mediaError }}</p>
+        <p v-if="current?.connection === 'codex' && engine !== 'mock'" class="inline-note">
+          ChatGPT via Codex · Envia esta mensagem e o perfil do agente. Usa os limites da sua conta. Sem anexos ou histórico.
+        </p>
+        <p v-else-if="current?.connection === 'claude-code'" class="inline-note">{{ cliStatus }}</p>
+        <p v-else-if="current?.connection === 'nim'" class="inline-note">NVIDIA NIM · Use apenas texto público ou sintético. Confirme a cota da conta antes do envio.</p>
+        <p v-else-if="activeApi && engine !== 'mock'" class="inline-note">
+          Ao enviar, este turno e as instruções do agente vão para a API {{ current?.connection === 'openai-api' ? 'da OpenAI' : 'do Claude' }}. O uso pode ser cobrado.
+        </p>
+        <div v-if="current?.draft" class="notice">
+          Revise as instruções e salve o perfil para ativar este agente.
+          <button class="quiet-button" :disabled="!canNavigate" @click="editProfile(current)">Revisar perfil</button>
+        </div>
         <form class="composer" @submit.prevent="canSend && submit()">
+          <div v-if="mediaState === 'recording'" class="voice-row" @keydown.esc.prevent="cancelRecording">
+            <button type="button" class="icon-button voice-cancel" aria-label="Descartar gravação" @click="cancelRecording"><Icon name="close"/></button>
+            <span class="voice-time" aria-label="Tempo de gravação">{{ Math.floor(elapsed/60) }}:{{ String(elapsed%60).padStart(2,'0') }}</span>
+            <span class="wave" aria-hidden="true"><i v-for="(level,index) in audioBars" :key="index" :style="{height: (3+level*0.31)+'px'}"></i></span>
+            <button type="button" class="record-button recording voice-done" aria-label="Parar e transcrever" title="Parar e transcrever" @click="toggleRecording"><Icon name="check"/></button>
+          </div>
+          <div v-else-if="mediaState === 'transcribing'" class="voice-row" role="status"><span class="voice-spinner"></span>Transcrevendo no computador…</div>
+          <div v-show="mediaState !== 'recording' && mediaState !== 'transcribing'" class="composer-body">
           <label for="message" class="sr-only"
             >Mensagem para {{ current?.name }}</label
           ><textarea
@@ -667,14 +907,10 @@ watch(
                 :disabled="!desktop || !canNavigate || engine !== 'local' || current?.connection !== 'local'" @click="attachmentPicker?.click()">
                 <Icon name="paperclip" />
               </button>
-              <button class="icon-button record-button" type="button"
-                :aria-label="mediaState === 'recording' ? 'Parar e transcrever' : 'Gravar áudio'"
-                :title="mediaState === 'recording' ? 'Parar e transcrever' : 'Gravar áudio'"
-                :class="{ recording: mediaState === 'recording' }"
-                :disabled="!desktop || (!canNavigate && mediaState !== 'recording')" @click="toggleRecording">
-                <Icon :name="mediaState === 'recording' ? 'square' : 'mic'" />
+              <button class="icon-button record-button" type="button" aria-label="Gravar áudio" title="Gravar áudio"
+                :disabled="!desktop || !canNavigate" @click="toggleRecording">
+                <Icon name="mic" />
               </button>
-              <button v-if="mediaState === 'recording'" class="quiet-button" type="button" @click="cancelRecording">Descartar gravação</button>
               <span v-if="mediaState !== 'idle'" role="status">
                 {{ { reading: "Lendo anexo…", starting: "Abrindo microfone…", recording: "Gravando…", transcribing: "Transcrevendo no computador…" }[mediaState] }}
               </span>
@@ -697,6 +933,7 @@ watch(
               <Icon name="arrow" />
             </button>
           </div>
+          </div>
         </form>
       </footer>
 
@@ -707,10 +944,63 @@ watch(
         </header>
         <div class="settings-list">
           <button class="nav-item edit-profile" :disabled="!current || !canNavigate" @click="editProfile(current)">
-            <Icon name="users" /> Perfil e permissões de {{ current?.name }}
+            <Icon name="users" /> Editar perfil de {{ current?.name }}
           </button>
+          <button class="nav-item workflow-open" @click="workflow?.open()"><Icon name="link"/> Fluxos</button>
           <button class="nav-item memory-nav" @click="memoryDialog?.showModal()"><Icon name="brain" /> Memória</button>
           <button class="nav-item tools-nav" @click="toolsDialog?.showModal()"><Icon name="cpu" /> Verificar ferramentas</button>
+          <details class="connection-settings atlas-folder">
+            <summary class="nav-item"><Icon name="lock"/> Pasta do Atlas <Icon name="chevron"/></summary>
+            <div>
+              <p>Com Nemotron, o Atlas pode listar, localizar, ler, criar documentos vazios e renomear arquivos .txt, .md e .csv nesta pasta. Cada ação pede confirmação. O resultado fica no histórico local.</p>
+              <p>Use uma pasta própria sem escrita para terceiros, dentro da sua pasta pessoal ou de /tmp. Exemplo de pedido no chat — “Liste a pasta autorizada”.</p>
+              <label>Caminho absoluto <input class="folder-path" v-model="folderPath" :disabled="folderBusy" placeholder="/home/usuario/Documentos/Atlas"/></label>
+              <button class="primary-button folder-grant" :disabled="folderBusy || !folderPath.trim()" @click="changeFolder(folderPath)">Autorizar pasta</button>
+              <p class="folder-active" role="status">{{folderGranted || "Nenhuma pasta autorizada"}}</p>
+              <button v-if="folderGranted" class="quiet-button folder-revoke" :disabled="folderBusy" @click="changeFolder('')">Revogar acesso</button>
+              <p v-if="folderError" role="alert">{{ folderError }}</p>
+            </div>
+          </details>
+          <details class="connection-settings" @toggle="connectionToggle">
+            <summary class="nav-item"><Icon name="lock" /> Conexões e credenciais <Icon name="chevron" /></summary>
+            <div>
+              <p>Não cole chaves no chat. A chave NVIDIA fica no cofre do Linux.</p>
+              <dl>
+                <dt>ChatGPT · Codex</dt>
+                <dd>{{codexStatus}} <button class="quiet-button" @click="checkCodex">Verificar</button></dd>
+                <dt>Claude Code · assinatura</dt>
+                <dd class="cli-status">{{ cliStatus }} <button class="quiet-button cli-check" :disabled="cliChecking" @click="checkClaudeCode">Verificar</button></dd>
+                <dt>Anthropic API · cobrança separada</dt>
+                <dd>{{ claudeModels.length ? "Modelos disponíveis na conversa" : claudeStatus }}<br><code>ORQUESTRA_ANTHROPIC_API_KEY</code></dd>
+                <dt>OpenAI API</dt>
+                <dd><code>ORQUESTRA_OPENAI_API_KEY</code></dd>
+                <dt>NVIDIA NIM</dt>
+                <dd class="nim-vault">
+                  <span role="status" class="vault-status">{{ vaultBusy ? "Aguarde…" : vaultError || (vaultPresent ? "Chave salva no cofre" : nimAvailable ? "Chave disponível no ambiente" : "Chave não configurada") }}</span>
+                  <div v-if="vaultPresent && !vaultError && !vaultBusy && !confirmRemoval" class="stored-key">
+                    <span v-show="!showingKey" aria-hidden="true">••••••••</span>
+                    <span ref="revealNode" class="vault-revealed" v-show="showingKey"></span>
+                    <button type="button" class="icon-button vault-eye" :aria-label="showingKey ? 'Ocultar chave NVIDIA' : 'Mostrar chave NVIDIA por dez segundos'" :aria-pressed="showingKey" @click="toggleKey" @blur="conceal" @keydown.esc="conceal"><Icon :name="showingKey ? 'hidden' : 'eye'"/></button>
+                    <span v-if="revealError">Não foi possível exibir a chave.</span>
+                  </div>
+                  <button v-if="vaultError" class="quiet-button vault-retry" @click="manageVault('check')">Tentar novamente</button>
+                  <div class="vault-controls" v-else-if="!confirmRemoval">
+                    <input ref="nimField" type="password" autocomplete="off" autocapitalize="none" :spellcheck="false" maxlength="1024"
+                      aria-label="Chave NVIDIA NIM" placeholder="Cole a chave NVIDIA" :disabled="vaultBusy || vaultPresent===null"
+                      @keydown.enter.prevent="manageVault('save')"/>
+                    <button class="primary-button vault-save" :disabled="vaultBusy || vaultPresent===null" @click="manageVault('save')">{{ vaultPresent ? "Substituir" : "Salvar" }}</button>
+                    <button v-if="vaultPresent" class="quiet-button vault-remove" :disabled="vaultBusy" @click="confirmRemoval=true">Remover</button>
+                  </div>
+                  <div v-else class="vault-controls">
+                    <span>Remover a chave do cofre?</span>
+                    <button class="quiet-button" @click="confirmRemoval=false">Cancelar</button>
+                    <button class="quiet-button vault-confirm" @click="manageVault('remove')">Confirmar remoção</button>
+                  </div>
+                </dd>
+              </dl>
+              <p>O uso de APIs pode gerar cobranças separadas das assinaturas.</p>
+            </div>
+          </details>
           <button class="nav-item diagnostics-button" @click="engineDialog?.showModal()"><Icon name="cpu" /> Diagnóstico</button>
           <button class="nav-item theme-button" @click="toggleTheme">
             <Icon :name="dark ? 'sun' : 'moon'" /> {{ dark ? "Tema claro" : "Tema escuro" }}
@@ -750,15 +1040,23 @@ watch(
               >Integração<select
                 id="profile-connection"
                 v-model="editing.connection"
+                @change="if(editing.connection==='codex')checkCodex(); editing.model = editing.connection === 'nim' ? 'nvidia/nemotron-3.5-super-vl-120b-a12b' : editing.connection === 'claude-code' ? 'sonnet' : editing.connection === 'codex' ? 'auto' : editing.connection === 'local' ? 'orquestra-local' : ''"
               >
                 <option value="local">Modelo local</option>
+                <option v-if="nimAvailable||editing.connection==='nim'" value="nim">NVIDIA NIM · Nemotron</option>
+                <option value="openai-api">OpenAI API · cobrança separada</option>
+                <option value="claude-code">Claude Code · assinatura</option>
+                <option value="claude-api">Anthropic API · cobrança separada</option>
                 <option v-if="editing.connection === 'mock'" value="mock">Demonstração</option>
                 <option v-if="editing.connection === 'claude'" value="claude">Claude (pendente)</option>
-                <option v-if="editing.connection === 'codex'" value="codex">Codex (pendente)</option>
+                <option value="codex">ChatGPT via Codex</option>
                 <option v-if="editing.connection === 'opencode'" value="opencode">OpenCode (pendente)</option>
               </select></label
             ><label
-              >Modelo<input
+              >Modelo<select v-if="editing.connection==='claude-code'" v-model="editing.model" id="profile-model">
+                <option v-for="model in cliModels" :key="model" :value="model">{{model}}</option>
+              </select><input v-else
+                :readonly="editing.connection==='nim'"
                 id="profile-model"
                 :list="editing.connection === 'local' ? 'local-models' : undefined"
                 v-model="editing.model"
@@ -766,10 +1064,12 @@ watch(
                 placeholder="Nome ou identificador do modelo"
             /></label>
           </div>
+          <p v-if="editing.connection==='claude-code'" class="inline-note">{{cliStatus}}</p>
+          <p v-if="editing.connection==='codex'" class="inline-note">{{codexStatus}}</p>
           <datalist id="local-models">
             <option v-for="model in localModels" :key="model" :value="model" />
           </datalist>
-          <p v-if="!['local', 'mock'].includes(editing.connection)" class="inline-note">
+          <p v-if="!['local', 'mock', ...apiConnections].includes(editing.connection)" class="inline-note">
             Esta integração aguarda autenticação e suporte no aplicativo.
           </p>
           <label
@@ -781,15 +1081,19 @@ watch(
               placeholder="Especialidade, jeito de trabalhar e o que deve priorizar."
             ></textarea>
           </label>
-          <label
-            >Skills deste agente<input
-              v-model="skillDraft"
-              placeholder="Identificadores separados por vírgula"
-          /></label>
-          <p class="inline-note">
-            O vínculo das skills fica salvo no perfil; o carregamento das
-            instruções ainda está pendente.
-          </p>
+          <details v-if="editing.id!==PRINCIPAL_ID" class="skill-picker">
+            <summary>Skills locais · {{editing.skillIds.filter(id=>localSkills.some(s=>s[0]===id)).length + (editing.customSkill?.trim()?1:0)}}</summary>
+            <label v-for="[id,name,body] in localSkills" :key="id">
+              <input type="checkbox" :value="id" v-model="editing.skillIds"/>
+              <span><strong>{{name}}</strong><small>{{body}}</small></span>
+            </label>
+            <label v-for="id in editing.skillIds.filter(id=>!localSkills.some(s=>s[0]===id))" :key="id">
+              <input type="checkbox" :value="id" v-model="editing.skillIds"/><span>{{id}} · indisponível</span>
+            </label>
+            <label for="custom-skill">Skill personalizada</label>
+            <textarea id="custom-skill" v-model="editing.customSkill" rows="3" maxlength="2000" placeholder="Descreva uma rotina de trabalho para este agente."></textarea>
+            <p class="inline-note">As skills entram nas instruções enviadas ao provedor escolhido. Use apenas texto sem segredos. Não concedem permissões.</p>
+          </details>
           <fieldset class="avatar-fieldset">
             <legend>Aparência</legend>
             <div class="avatar-catalog">
@@ -818,7 +1122,7 @@ watch(
             class="primary-button save-profile"
             :disabled="profileWorking || !editing.name.trim()"
           >
-            {{ profileWorking ? "Guardando…" : "Salvar perfil"
+            {{ profileWorking ? "Guardando…" : editing.draft ? "Salvar e ativar" : "Salvar perfil"
             }}<Icon name="check" />
           </button>
         </form>
@@ -997,7 +1301,7 @@ watch(
           >
             <option
               v-for="(label, name) in toolNames"
-              v-show="name !== 'delegate_agent'"
+              v-show="!['create_file','rename_file','find_file','claude_code_prompt','nim_prompt','save_answer', 'delegate_codex', 'atlas_reader', 'desktop_windows', 'delegate_agent', 'create_agent', 'agent_activity'].includes(name)"
               :key="name"
               :value="name"
             >
@@ -1015,7 +1319,7 @@ watch(
           Personalizar.
         </p>
         <p
-          v-if="['open_application', 'capture_screen'].includes(tool)"
+          v-if="['open_application', 'capture_screen', 'web_search', 'read_webpage'].includes(tool)"
           class="inline-note"
         >
           Ao executar este teste, você autoriza esta ação no seu computador.

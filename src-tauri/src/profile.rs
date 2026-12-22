@@ -1,5 +1,27 @@
 use serde::{Deserialize, Serialize};
 
+// Only explicitly selected, versioned text templates. Never load a path from a profile.
+const SKILLS: [(&str, &str, &str); 3] = [
+    (
+        "revisao-v1",
+        "Revisão",
+        "Corrija ortografia e clareza. Preserve fatos e nomes. Entregue a versão revisada.",
+    ),
+    (
+        "resumo-v1",
+        "Resumo",
+        "Resuma em três pontos breves. Separe fatos de dúvidas.",
+    ),
+    (
+        "testes-v1",
+        "Testes de código",
+        "Descreva um caso normal, um limite e uma entrada inválida com os resultados esperados.",
+    ),
+];
+#[tauri::command]
+pub fn local_skills() -> Vec<(&'static str, &'static str, &'static str)> {
+    SKILLS.to_vec()
+}
 pub const PRINCIPAL_ID: &str = "sol"; // Stable storage identity: changing the display name never changes memory.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -31,6 +53,8 @@ pub struct AgentProfile {
     pub specialty: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub draft: bool,
     pub avatar: String,
     pub instructions: String,
     pub connection: String,
@@ -38,10 +62,12 @@ pub struct AgentProfile {
     pub permissions: Permissions,
     #[serde(default)]
     pub skill_ids: Vec<String>,
+    #[serde(default)]
+    pub custom_skill: String,
 }
 impl AgentProfile {
     pub fn principal() -> Self {
-        Self{id:PRINCIPAL_ID.into(),name:"Atlas".into(),specialty:String::new(),description:String::new(),avatar:"ceramic".into(),instructions:"Ajude a organizar o trabalho e a coordenar agentes. Responda em português brasileiro, com clareza e objetividade.".into(),connection:"local".into(),model:"orquestra-local".into(),permissions:Permissions::default(),skill_ids:vec![]}
+        Self{id:PRINCIPAL_ID.into(),name:"Atlas".into(),specialty:String::new(),description:String::new(),draft:false,avatar:"ceramic".into(),instructions:"Ajude a organizar o trabalho e a coordenar agentes. Responda em português brasileiro, com clareza e objetividade.".into(),connection:"local".into(),model:"orquestra-local".into(),permissions:Permissions::default(),skill_ids:vec![],custom_skill:String::new()}
     }
     pub fn with_shared_permissions(mut self) -> Self {
         self.permissions = Permissions {
@@ -52,10 +78,20 @@ impl AgentProfile {
     }
 
     pub fn instruction_document(&self) -> String {
-        format!(
+        let mut doc = format!(
             "# {}\n\nEspecialidade: {}\nDescrição: {}\n\n{}",
             self.name, self.specialty, self.description, self.instructions
-        )
+        );
+        for (id, label, body) in SKILLS {
+            if self.skill_ids.iter().any(|k| k == id) {
+                doc.push_str(&format!("\n\n## {label} ({id})\n{body}"))
+            }
+        }
+        if !self.custom_skill.trim().is_empty() {
+            doc.push_str("\n\n## Skill personalizada\n");
+            doc.push_str(self.custom_skill.trim())
+        }
+        doc
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -72,14 +108,36 @@ impl AgentProfile {
             || self.instructions.chars().count() > 8000
             || (self.connection != "mock" && self.model.trim().is_empty())
             || self.model.len() > 200
+            || self.custom_skill.chars().count() > 2000
             || self.skill_ids.len() > 32
         {
             return Err("Preencha um nome de até 40 caracteres e uma configuração válida.".into());
         }
-        if !["mock", "local", "claude", "codex", "opencode"].contains(&self.connection.as_str())
-            || (self.id == PRINCIPAL_ID && !["mock", "local"].contains(&self.connection.as_str()))
+        if self.connection == "claude-code"
+            && !matches!(self.model.as_str(), "opus" | "sonnet" | "haiku")
         {
-            return Err("O assistente principal usa somente IAs gratuitas; conexões pagas pertencem aos agentes.".into());
+            return Err("Escolha Sonnet, Opus ou Haiku para o Claude Code.".into());
+        }
+        if self.connection == "nim" && self.model != crate::nim::MODEL {
+            return Err("Modelo NIM inválido.".into());
+        }
+        if ![
+            "mock",
+            "local",
+            "claude",
+            "codex",
+            "claude-code",
+            "opencode",
+            "openai-api",
+            "claude-api",
+            "nim",
+        ]
+        .contains(&self.connection.as_str())
+            || (self.id == PRINCIPAL_ID
+                && !["mock", "local", "codex", "claude-code", "claude-api", "nim"]
+                    .contains(&self.connection.as_str()))
+        {
+            return Err("Esta conexão não está disponível para o assistente principal.".into());
         }
         if ![
             "ceramic", "puff", "ember", "mint", "cosmo", "pixel", "peach",

@@ -131,10 +131,17 @@ pub struct Recorder(Mutex<Option<Capture>>);
 struct Capture {
     process: Child,
     audio: File,
+    worker: Option<Child>,
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
+        if let Some(mut worker) = self.worker.take() {
+            drop(worker.stdin.take());
+            std::thread::spawn(move || {
+                let _ = worker.wait();
+            });
+        }
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
@@ -143,7 +150,12 @@ impl Drop for Capture {
 fn speech_paths() -> Result<(PathBuf, PathBuf), String> {
     let root = app_directory();
     let python = root.join("speech-venv/bin/python");
-    let model = root.join("speech-model");
+    let fast = root.join("speech-fast");
+    let model = if fast.join("model.bin").is_file() {
+        fast
+    } else {
+        root.join("speech-model")
+    };
     if python.is_file() && model.join("model.bin").is_file() {
         Ok((python, model))
     } else {
@@ -153,7 +165,7 @@ fn speech_paths() -> Result<(PathBuf, PathBuf), String> {
 
 impl Recorder {
     pub fn start(&self) -> Result<(), String> {
-        speech_paths()?;
+        let (python, model) = speech_paths()?;
         let mut active = self.0.lock().map_err(|_| "Gravação indisponível.")?;
         if active.is_some() {
             return Err("Já há uma gravação em andamento.".into());
@@ -184,7 +196,24 @@ impl Recorder {
             .stdout(audio.try_clone().map_err(|_| error)?)
             .spawn()
             .map_err(|_| error)?;
-        *active = Some(Capture { process, audio });
+        let mut capture = Capture {
+            process,
+            audio,
+            worker: None,
+        };
+        capture.worker = Some(
+            Command::new("/usr/bin/timeout")
+                .args(["--kill-after=2s", "180s"])
+                .arg(python)
+                .args(["-I", "-c", include_str!("speech.py")])
+                .arg(model)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| "Falha ao iniciar o Whisper.")?,
+        );
+        *active = Some(capture);
         Ok(())
     }
 
@@ -194,7 +223,24 @@ impl Recorder {
         }
     }
 
-    pub fn finish(&self) -> Result<File, String> {
+    pub fn level(&self) -> u8 {
+        use std::os::unix::fs::FileExt;
+        let Ok(active) = self.0.lock() else { return 0 };
+        let Some(c) = active.as_ref() else { return 0 };
+        let mut buf = [0u8; 3200];
+        let end = c.audio.metadata().map(|m| m.len()).unwrap_or(0);
+        let n = c
+            .audio
+            .read_at(&mut buf, end.saturating_sub(3200))
+            .unwrap_or(0);
+        let peak = buf[..n]
+            .chunks_exact(2)
+            .map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        ((peak as f32 / 16000.).sqrt() * 100.).min(100.) as u8
+    }
+    pub fn finish(&self) -> Result<(File, Child), String> {
         let mut capture = self
             .0
             .lock()
@@ -217,24 +263,23 @@ impl Recorder {
             .audio
             .seek(SeekFrom::Start(0))
             .map_err(|_| "Gravação indisponível.")?;
-        capture
+        let file = capture
             .audio
             .try_clone()
-            .map_err(|_| "Gravação indisponível.".into())
+            .map_err(|_| "Gravação indisponível.")?;
+        Ok((
+            file,
+            capture.worker.take().ok_or("Transcritor indisponível.")?,
+        ))
     }
 }
 
-pub fn transcribe(audio: File) -> Result<String, String> {
-    let (python, model) = speech_paths()?;
-    let mut command = Command::new("/usr/bin/timeout");
-    command
-        .args(["--kill-after=2s", "180s"])
-        .arg(python)
-        .args(["-I", "-c", include_str!("speech.py")])
-        .arg(model);
-    process_text(
-        command,
-        audio,
-        "O Whisper local não conseguiu transcrever a gravação.",
-    )
+pub fn transcribe((mut audio, mut worker): (File, Child)) -> Result<String, String> {
+    let error = "O Whisper local não conseguiu transcrever a gravação.";
+    let sent = std::io::copy(&mut audio, &mut worker.stdin.take().ok_or(error)?);
+    let output = worker.wait_with_output().map_err(|_| error)?;
+    if sent.is_err() || !output.status.success() {
+        return Err(error.into());
+    }
+    bounded_text(&String::from_utf8_lossy(&output.stdout))
 }

@@ -2137,3 +2137,36 @@ summary:focus-visible {
   color: #b43a3a;
   background: var(--hover);
 }
+
+.composer-body { width: 100%; min-width: 0; }
+.voice-row { display:flex; align-items:center; gap:14px; width:100%; min-height:54px; padding:4px; color:var(--ink); font-size:14px }
+.voice-time { font-variant-numeric: tabular-nums; font-size:13px }
+.wave { display:flex; flex:1; min-width:0; align-items:center; height:38px; gap:clamp(1px,0.27vw,4px); overflow:hidden }
+.wave i { flex:1; min-width:1px; background:currentColor; border-radius:5px; transition:height 85ms linear }
+.voice-done,.voice-cancel { display:grid; place-items:center; border-radius:50%; width:36px; height:36px; flex:none; cursor:pointer }
+.voice-cancel { border:1px solid var(--line) }
+.voice-done { background:var(--ink); color:var(--panel); border:0 }
+.voice-done svg { width:19px; height:19px }
+.voice-spinner { width:17px; height:17px; border-radius:50%; border:2px solid var(--line); border-top-color:currentColor; animation:voice-spin .8s linear infinite }
+@keyframes voice-spin { to { transform:rotate(360deg) } }
+
+.connection-settings summary { cursor: pointer; list-style: none; }
+.connection-settings summary::-webkit-details-marker { display: none; }
+.connection-settings summary svg:last-child { margin-left: auto; }
+.connection-settings[open] summary svg:last-child { transform: rotate(180deg); }
+.connection-settings > div { padding: 0 16px 10px 40px; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.connection-settings dt { margin-top: 12px; color: var(--ink); font-weight: 600; }
+.connection-settings dd { margin: 2px 0; }
+.connection-settings code { font-size: 12px; }
+.nim-vault { display: grid; gap: 8px; justify-items: start; }
+.vault-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
+.vault-controls input { flex: 1 1 180px; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--ink); }
+.stored-key { display: flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; color: var(--ink); }
+.vault-revealed { font-family: monospace; overflow-wrap: anywhere; user-select: none; }
+.vault-eye { flex: none; }
+.cli-check { margin: 4px 0; }
+
+.skill-picker summary { cursor:pointer; font-weight:600; padding:8px 0 }
+.skill-picker label { display:flex; align-items:flex-start; gap:10px; margin:12px 0; font-size:14px }
+.skill-picker small { display:block; margin-top:3px; opacity:.78; line-height:1.4 }
+.skill-picker textarea { width:100% }

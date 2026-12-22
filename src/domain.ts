@@ -10,12 +10,14 @@ export interface AgentProfile {
   name: string;
   specialty: string;
   description: string;
+  draft: boolean;
   avatar: string;
   instructions: string;
-  connection: "mock" | "local" | "claude" | "codex" | "opencode";
+  connection: "mock" | "local" | "claude" | "codex" | "opencode" | "openai-api" | "claude-api" | "claude-code" | "nim";
   model: string;
   permissions: Permissions;
   skillIds: string[];
+  customSkill?: string;
 }
 export const PRINCIPAL_ID = "sol"; // Stable private identity; display name is fully editable.
 export const principalPolicy = {

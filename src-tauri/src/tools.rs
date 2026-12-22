@@ -65,21 +65,42 @@ impl ToolService {
     }
 }
 pub fn approval_required(name: &str) -> bool {
-    matches!(name, "open_application" | "capture_screen")
+    matches!(
+        name,
+        "save_answer"
+            | "delegate_agent"
+            | "delegate_codex"
+            | "open_application"
+            | "atlas_reader"
+            | "capture_screen"
+            | "web_search"
+            | "read_webpage"
+            | "create_agent"
+    )
 }
 pub fn allowed(profile: &AgentProfile, name: &str) -> bool {
     match name {
-        "list_directory" | "read_file" => profile.permissions.files,
+        "save_answer" | "list_directory" | "read_file" => profile.permissions.files,
+        "atlas_reader" => {
+            profile.id == crate::profile::PRINCIPAL_ID
+                && profile.permissions.internet
+                && profile.permissions.applications
+        }
         "web_search" | "read_webpage" => profile.permissions.internet,
-        "list_applications" | "open_application" => profile.permissions.applications,
-        "delegate_agent" => profile.id == crate::profile::PRINCIPAL_ID,
+        "desktop_windows" | "list_applications" | "open_application" => {
+            profile.permissions.applications
+        }
+        "delegate_codex" | "delegate_agent" | "create_agent" | "agent_activity" => {
+            profile.id == crate::profile::PRINCIPAL_ID
+        }
         "capture_screen" => profile.permissions.screen,
         _ => false,
     }
 }
 pub fn definitions(profile: &AgentProfile) -> Vec<Value> {
     let definitions=vec![
-        ("delegate_agent","Delega uma tarefa a um agente criado pelo usuário, pelo agentId exato.",json!({"type":"object","properties":{"agentId":{"type":"string"},"task":{"type":"string"}},"required":["agentId","task"],"additionalProperties":false})),
+        ("create_agent","Cria um novo agente local após aprovação. Nunca altera agentes existentes.",json!({"type":"object","properties":{"name":{"type":"string"},"specialty":{"type":"string"},"instructions":{"type":"string"}},"required":["name","specialty","instructions"],"additionalProperties":false})),
+        ("agent_activity","Lista agentes e os últimos turnos salvos, sem ler suas memórias privadas.",json!({"type":"object","properties":{},"additionalProperties":false})),
         ("list_directory","Lista os arquivos de uma pasta autorizada, sem executar nada.",json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})),
         ("read_file","Lê um arquivo de texto em uma pasta autorizada.",json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})),
         ("web_search","Pesquisa na internet e retorna títulos e links de resultados.",json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})),
@@ -174,7 +195,7 @@ fn permitted_path(profile: &AgentProfile, input: &str) -> Result<PathBuf, String
     }
     Ok(path)
 }
-fn apps() -> Vec<(String, String)> {
+pub(crate) fn apps() -> Vec<(String, String)> {
     let mut apps = HashMap::new();
     let mut roots = vec![PathBuf::from("/usr/share/applications")];
     if let Some(home) = std::env::var_os("HOME") {
@@ -221,23 +242,42 @@ fn public_ip(ip: std::net::IpAddr) -> bool {
                 || o[0] == 0
                 || o[0] >= 224
                 || (o[0] == 100 && (64..=127).contains(&o[1]))
-                || o[..2] == [169, 254])
+                || o[..2] == [169, 254]
+                || o[..2] == [198, 18]
+                || o[..2] == [198, 19]
+                || matches!(
+                    &o[..3],
+                    [192, 0, 0] | [192, 0, 2] | [192, 88, 99] | [198, 51, 100] | [203, 0, 113]
+                ))
         }
         std::net::IpAddr::V6(v) => {
             let o = v.octets();
             if let Some(v4) = v.to_ipv4_mapped() {
                 return public_ip(std::net::IpAddr::V4(v4));
             }
-            !(v.is_loopback()
-                || v.is_unspecified()
-                || v.is_multicast()
-                || o[0] & 0xfe == 0xfc
-                || (o[0] == 0xfe && o[1] & 0xc0 == 0x80))
+            o[0] & 0xe0 == 0x20
+                && !(o[0] == 0x20 && o[1] == 2)
+                && !(o[0] == 0x20 && o[1] == 1 && (o[2] < 2 || o[2..4] == [13, 184]))
+                && o[..2] != [0x3f, 0xff]
+                && !(v.is_loopback()
+                    || v.is_unspecified()
+                    || v.is_multicast()
+                    || o[0] & 0xfe == 0xfc
+                    || (o[0] == 0xfe && o[1] & 0xc0 == 0x80))
         }
     }
 }
-async fn public_page(mut url: reqwest::Url) -> Result<String, String> {
+pub(crate) async fn public_page(url: reqwest::Url) -> Result<String, String> {
+    fetch_page(url, true).await
+}
+pub(crate) async fn fetch_page(mut url: reqwest::Url, redirects: bool) -> Result<String, String> {
     use futures_util::StreamExt;
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ORQUESTRA_DATA_DIR").is_some()
+        && std::env::var("ORQUESTRA_TEST_OFFLINE").as_deref() == Ok("1")
+    {
+        return Err("Conexão indisponível no teste.".into());
+    }
     for _ in 0..4 {
         if url.scheme() != "https"
             || !url.username().is_empty()
@@ -267,6 +307,11 @@ async fn public_page(mut url: reqwest::Url) -> Result<String, String> {
             .await
             .map_err(|_| "Não foi possível acessar a página.")?;
         if response.status().is_redirection() {
+            if !redirects {
+                return Err(
+                    "O endereço redireciona. Confirme a URL final em um novo pedido.".into(),
+                );
+            }
             let location = response
                 .headers()
                 .get("location")
@@ -285,7 +330,10 @@ async fn public_page(mut url: reqwest::Url) -> Result<String, String> {
             .get("content-type")
             .and_then(|h| h.to_str().ok())
             .unwrap_or("");
-        if !content_type.contains("text/") && !content_type.contains("json") {
+        if !content_type.contains("text/")
+            && !content_type.contains("json")
+            && !content_type.contains("xml")
+        {
             return Err("Esta ferramenta lê páginas de texto, não downloads.".into());
         }
         let mut body = Vec::new();
@@ -301,6 +349,140 @@ async fn public_page(mut url: reqwest::Url) -> Result<String, String> {
     }
     Err("O site redirecionou muitas vezes.".into())
 }
+// NIM gets one logical target. No desktop ID, executable or parameters from the model.
+fn system_apps() -> Vec<(String, String)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut entries = Vec::new();
+    let Ok(files) = std::fs::read_dir("/usr/share/applications") else {
+        return entries;
+    };
+    for entry in files.flatten() {
+        let Ok(id) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !id.ends_with(".desktop")
+            || id.starts_with(['-', '.'])
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        {
+            continue;
+        }
+        let Ok(m) = entry.metadata() else { continue };
+        if !m.is_file()
+            || m.mode() & 0o022 != 0
+            || m.len() > 262144
+            || m.uid() == rustix::process::geteuid().as_raw()
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let section: Vec<_> = text
+            .lines()
+            .skip_while(|l| *l != "[Desktop Entry]")
+            .skip(1)
+            .take_while(|l| !l.starts_with('['))
+            .collect();
+        if !section.contains(&"Type=Application")
+            || section
+                .iter()
+                .any(|l| matches!(*l, "Hidden=true" | "NoDisplay=true" | "Terminal=true"))
+        {
+            continue;
+        }
+        let Some(exec) = section.iter().find_map(|l| l.strip_prefix("Exec=")) else {
+            continue;
+        };
+        let bin = exec
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .rsplit('/')
+            .next()
+            .unwrap_or("");
+        if matches!(
+            bin,
+            "" | "sh"
+                | "bash"
+                | "zsh"
+                | "env"
+                | "pkexec"
+                | "sudo"
+                | "xterm"
+                | "gnome-terminal"
+                | "python3"
+                | "python"
+                | "perl"
+                | "node"
+        ) {
+            continue;
+        }
+        if let Some(name) = section.iter().find_map(|l| l.strip_prefix("Name=")) {
+            entries.push((id, name.to_string()))
+        }
+    }
+    entries
+}
+pub fn requested_app(text: &str) -> Option<(String, String)> {
+    let text = text.strip_suffix(", por favor").unwrap_or(text);
+    let rest = [
+        "abra ",
+        "abre ",
+        "abrir ",
+        "inicie ",
+        "pode abrir ",
+        "você pode abrir ",
+    ]
+    .into_iter()
+    .find_map(|p| text.strip_prefix(p))?;
+    let target = rest
+        .strip_prefix("o ")
+        .or_else(|| rest.strip_prefix("a "))
+        .unwrap_or(rest);
+    let alias = match target {
+        "caracteres" | "mapa de caracteres" => "org.gnome.characters",
+        "arquivos" => "org.gnome.nautilus",
+        "editor de texto" => "org.gnome.texteditor",
+        "calculadora" => "org.gnome.calculator",
+        _ => target,
+    };
+    let mut found = system_apps().into_iter().filter(|(id, name)| {
+        id.trim_end_matches(".desktop").to_lowercase() == alias || name.to_lowercase() == target
+    });
+    let item = found.next()?;
+    found.next().is_none().then_some(item)
+}
+pub(crate) async fn launch_system(profile: &AgentProfile, id: &str) -> Result<(), String> {
+    if !allowed(profile, "open_application") || !system_apps().iter().any(|(key, _)| key == id) {
+        return Err("Aplicativo indisponível ou não autorizado.".into());
+    }
+    let file = Path::new("/usr/share/applications").join(id);
+    let mut cmd = tokio::process::Command::new("/usr/bin/gio");
+    cmd.arg("launch")
+        .arg(file)
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("NVIDIA_API_KEY")
+        .env_remove("ORQUESTRA_OPENAI_API_KEY")
+        .env_remove("ORQUESTRA_ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("CODEX_API_KEY")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.status())
+        .await
+        .map_err(|_| "A abertura não foi confirmada a tempo. Verifique a janela.")?
+        .map_err(|_| "Não consegui iniciar o lançador do Linux.")?;
+    if !status.success() {
+        return Err("O Linux recusou a abertura da Calculadora.".into());
+    }
+    Ok(())
+}
+
 pub async fn execute(
     profile: AgentProfile,
     name: String,
@@ -310,47 +492,56 @@ pub async fn execute(
     if !allowed(&profile, &name) {
         return Err("Esta ferramenta não está permitida para este agente.".into());
     }
-    if name == "delegate_agent" {
-        return crate::delegate::run(store, argument(&args, "agentId")?, argument(&args, "task")?)
-            .await;
+    if name == "save_answer" {
+        return crate::export::save(&store, &args).map(|text| ToolOutput {
+            text,
+            screenshot: None,
+        });
+    }
+    if name == "atlas_reader" || name == "desktop_windows" {
+        let text = if name == "atlas_reader" {
+            crate::reader::execute(&args).await?
+        } else {
+            crate::desktop::windows(&args).await?
+        };
+        return Ok(ToolOutput {
+            text,
+            screenshot: None,
+        });
+    }
+    if name == "create_agent" || name == "agent_activity" {
+        return tauri::async_runtime::spawn_blocking(move || {
+            if name == "agent_activity" {
+                return crate::delegate::activity(store);
+            }
+            crate::delegate::create(
+                store,
+                &argument(&args, "name")?,
+                &argument(&args, "specialty")?,
+                &argument(&args, "instructions")?,
+                &profile.model,
+                false,
+            )
+        })
+        .await
+        .map_err(|_| "A operação da equipe foi interrompida.")?;
     }
     let data = store.data_directory();
-    if name == "web_search" || name == "read_webpage" {
-        let search = name == "web_search";
-        let url = if search {
-            let mut u = reqwest::Url::parse("https://html.duckduckgo.com/html/").unwrap();
-            u.query_pairs_mut()
-                .append_pair("q", &argument(&args, "query")?);
-            u
-        } else {
-            reqwest::Url::parse(&argument(&args, "url")?).map_err(|_| "URL inválida.")?
-        };
+    if name == "web_search" {
+        return crate::search::search(&argument(&args, "query")?).await;
+    }
+    if name == "read_webpage" {
+        let url = reqwest::Url::parse(&argument(&args, "url")?).map_err(|_| "URL inválida.")?;
         let html = public_page(url.clone()).await?;
         let document = scraper::Html::parse_document(&html);
-        let text = if search {
-            let selector = scraper::Selector::parse("a.result__a").unwrap();
-            document
-                .select(&selector)
-                .take(6)
-                .map(|n| {
-                    format!(
-                        "{} — {}",
-                        n.text().collect::<Vec<_>>().join(" "),
-                        result_url(n.value().attr("href").unwrap_or(""))
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            let selector = scraper::Selector::parse("title,h1,h2,h3,p,li,article pre").unwrap();
-            document
-                .select(&selector)
-                .flat_map(|n| n.text())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let selector = scraper::Selector::parse("title,h1,h2,h3,p,li,article pre").unwrap();
+        let text = document
+            .select(&selector)
+            .flat_map(|node| node.text())
+            .collect::<Vec<_>>()
+            .join(" ");
         if text.trim().is_empty() {
-            return Err("O site não retornou texto legível ou bloqueou a pesquisa. Tente ler um link público diretamente.".into());
+            return Err("O site não retornou texto legível.".into());
         }
         return Ok(ToolOutput {
             text: format!(
@@ -372,22 +563,27 @@ pub async fn execute(
         Ok(ToolOutput{text,screenshot:None})
     }).await.map_err(|_|"A execução da ferramenta foi interrompida.".to_owned())?
 }
-fn result_url(raw: &str) -> String {
-    let absolute = if raw.starts_with("//") {
-        format!("https:{raw}")
-    } else {
-        raw.to_owned()
-    };
-    if let Ok(url) = reqwest::Url::parse(&absolute) {
-        if let Some((_, target)) = url.query_pairs().find(|(key, _)| key == "uddg") {
-            return target.into_owned();
-        }
-    }
-    absolute
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reader_rejects_nonpublic_networks() {
+        for ip in [
+            "::1",
+            "::ffff:127.0.0.1",
+            "fe80::1",
+            "fc00::1",
+            "192.168.1.3",
+            "169.254.169.254",
+            "100.64.0.1",
+            "127.0.0.1",
+            "192.0.2.4",
+            "2001:db8::1",
+            "2002::1",
+        ] {
+            assert!(!public_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
     #[test]
     fn restricts_file_roots_and_credentials() {
         let mut p = AgentProfile::principal();
