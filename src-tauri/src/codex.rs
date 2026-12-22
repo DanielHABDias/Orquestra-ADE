@@ -48,17 +48,33 @@ pub async fn codex_status() -> Result<(), String> {
 }
 pub async fn complete(profile: &AgentProfile, prompt: &str) -> Result<String, String> {
     let (mut cmd, _dir) = verified().await?;
+    // A workspace chosen in the profile lets this agent work on real files, inside it only.
+    let folder = std::path::Path::new(&profile.workspace);
+    let works = !profile.workspace.is_empty() && folder.is_dir();
+    if !profile.workspace.is_empty() && !works {
+        return Err("A pasta de trabalho deste agente não existe mais. Atualize o perfil.".into());
+    }
     cmd.args([
         "exec",
         "--ephemeral",
         "--ignore-user-config",
         "--skip-git-repo-check",
-        "--sandbox",
-        "read-only",
-        "--disable",
-        "shell_tool",
-        "--disable",
-        "unified_exec",
+    ]);
+    if works {
+        cmd.arg("--cd")
+            .arg(folder)
+            .args(["--sandbox", "workspace-write"]);
+    } else {
+        cmd.args([
+            "--sandbox",
+            "read-only",
+            "--disable",
+            "shell_tool",
+            "--disable",
+            "unified_exec",
+        ]);
+    }
+    cmd.args([
         "--disable",
         "apps",
         "--disable",
@@ -86,7 +102,15 @@ pub async fn complete(profile: &AgentProfile, prompt: &str) -> Result<String, St
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Não consegui iniciar o Codex.")?;
-    let input=format!("{}\n\nResponda em português. Trabalhe somente com o texto recebido, sem ferramentas. Não afirme ter alterado arquivos.\n\nPedido:\n{}",profile.instruction_document(),prompt);
+    let mode = if works {
+        "Trabalhe nos arquivos da pasta atual. Não publique nem envie nada. Ao terminar, resuma o que mudou e o que verificou."
+    } else {
+        "Trabalhe somente com o texto recebido, sem ferramentas. Não afirme ter alterado arquivos."
+    };
+    let input = format!(
+        "{}\n\nResponda em português. {mode}\n\nPedido:\n{prompt}",
+        profile.instruction_document()
+    );
     child
         .stdin
         .take()
@@ -94,15 +118,18 @@ pub async fn complete(profile: &AgentProfile, prompt: &str) -> Result<String, St
         .write_all(input.as_bytes())
         .await
         .map_err(|_| "O Codex interrompeu a entrada.")?;
-    let result = timeout(Duration::from_secs(120), child.wait_with_output())
-        .await
-        .map_err(|_| "O Codex excedeu dois minutos.")?
-        .map_err(|_| "O Codex foi interrompido.")?;
+    let result = timeout(
+        Duration::from_secs(if works { 1200 } else { 180 }),
+        child.wait_with_output(),
+    )
+    .await
+    .map_err(|_| "O Codex excedeu o tempo desta tarefa.")?
+    .map_err(|_| "O Codex foi interrompido.")?;
     let answer = String::from_utf8_lossy(&result.stdout);
     if !result.status.success() || answer.trim().is_empty() {
         return Err(
             "Codex sem resposta. Confira o login, o modelo, a rede e os limites do ChatGPT.".into(),
         );
     }
-    Ok(answer.trim().chars().take(12000).collect())
+    Ok(answer.trim().chars().take(30000).collect())
 }

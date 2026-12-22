@@ -79,6 +79,9 @@ pub fn approval_required(name: &str) -> bool {
     )
 }
 pub fn allowed(profile: &AgentProfile, name: &str) -> bool {
+    if crate::assistant::handles(name) {
+        return profile.id == crate::profile::PRINCIPAL_ID;
+    }
     match name {
         "save_answer" | "list_directory" | "read_file" => profile.permissions.files,
         "atlas_reader" => {
@@ -168,7 +171,7 @@ pub fn allowed_folders(profile: &AgentProfile) -> impl Iterator<Item = &str> {
         .map(String::as_str)
 }
 
-fn permitted_path(profile: &AgentProfile, input: &str) -> Result<PathBuf, String> {
+pub(crate) fn permitted_path(profile: &AgentProfile, input: &str) -> Result<PathBuf, String> {
     let path = Path::new(input)
         .canonicalize()
         .map_err(|_| "Arquivo ou pasta não encontrado.".to_owned())?;
@@ -491,6 +494,9 @@ pub async fn execute(
 ) -> Result<ToolOutput, String> {
     if !allowed(&profile, &name) {
         return Err("Esta ferramenta não está permitida para este agente.".into());
+    }
+    if crate::assistant::handles(&name) {
+        return crate::assistant::execute(&profile, &name, &args, &store).await;
     }
     if name == "save_answer" {
         return crate::export::save(&store, &args).map(|text| ToolOutput {

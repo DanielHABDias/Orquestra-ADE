@@ -181,6 +181,9 @@ pub struct Plan {
     task: String,
 }
 impl Plan {
+    pub fn agent(&self) -> &AgentProfile {
+        &self.agent
+    }
     pub fn prepare(store: &MemoryStore, args: &mut Value) -> Result<Self, String> {
         let id = args["agentId"].as_str().ok_or("Agente inválido.")?;
         let p = store.profile(id)?;
@@ -188,7 +191,7 @@ impl Plan {
             return Err("Agente indisponível.".into());
         }
         let task = args["task"].as_str().ok_or("Tarefa inválida.")?.to_owned();
-        if sensitive(&task) || sensitive(&p.instruction_document()) {
+        if sensitive(&task) || sensitive(&p.instructions) || sensitive(&p.custom_skill) {
             return Err(
                 "Remova possíveis credenciais ou caminhos privados antes de delegar.".into(),
             );
@@ -197,13 +200,18 @@ impl Plan {
 "local"=>"Modelo local",
 "codex"=>"ChatGPT via Codex",
 "claude-code"=>"Claude Code · assinatura",
-_=>return Err("Delegação disponível com modelo local, ChatGPT via Codex ou Claude Code. Nenhuma API paga foi acionada.".into())
+"nim"=>"NVIDIA NIM",
+_=>return Err("Delegação disponível com modelo local, NVIDIA, ChatGPT via Codex ou Claude Code. Nenhuma API paga foi acionada.".into())
 };
         args["provider"] = json!(format!("{label} · {}", p.model));
         args["connection"] = json!(p.connection);
         Ok(Self { agent: p, task })
     }
-    pub async fn execute(self, store: MemoryStore) -> Result<ToolOutput, String> {
+    pub async fn execute(
+        self,
+        store: MemoryStore,
+        on: &mut impl FnMut(crate::tools::Activity),
+    ) -> Result<ToolOutput, String> {
         let profile = store.profile(&self.agent.id)?;
         if profile.draft
             || profile.connection != self.agent.connection
@@ -215,12 +223,15 @@ _=>return Err("Delegação disponível com modelo local, ChatGPT via Codex ou Cl
         let scoped = store.scoped(&profile.id)?;
         let task = self.task;
         let answer = match profile.connection.as_str() {
+ _ if crate::team::leads(&store,&profile)=>crate::team::work(&profile,&task,&store,on).await?,
+"nim"=>crate::nim::text_only(&profile.instruction_document(),&task).await?,
 "codex"=>crate::codex::complete(&profile,&task).await?,
 "claude-code"=>crate::claude_code::complete(&profile,&task).await?,
 "local"=>generate(&profile,format!("{}\nResponda em português usando somente a tarefa. Sem ferramentas, comandos, acesso a arquivos ou delegação.",profile.instruction_document()),&task,false).await?,
 _=>return Err("Conexão indisponível.".into())
 };
-        if answer.trim().is_empty() || answer.chars().count() > 11500 || sensitive(&answer) {
+        let answer = crate::assistant::hide_home(&answer);
+        if answer.trim().is_empty() || answer.chars().count() > 30_000 || sensitive(&answer) {
             return Err("Resposta vazia, extensa demais ou com possível conteúdo privado. Nada foi encaminhado.".into());
         }
         save_turn(scoped, format!("Pedido do Atlas: {task}"), answer.clone()).await?;
@@ -286,6 +297,9 @@ pub fn create(
         permissions: Permissions::default(),
         skill_ids: Vec::new(),
         custom_skill: String::new(),
+        workspace: String::new(),
+        parent_id: String::new(),
+        auto_subagents: false,
     };
     store.save_profile(&profile)?;
     Ok(ToolOutput {
@@ -348,7 +362,7 @@ pub(crate) async fn generate(
     task: &str,
     review: bool,
 ) -> Result<String, String> {
-    let mut body = json!({"model":profile.model,"messages":[{"role":"system","content":system},{"role":"user","content":task}],"max_tokens":512,"temperature":0.3});
+    let mut body = json!({"model":profile.model,"messages":[{"role":"system","content":system},{"role":"user","content":task}],"max_tokens":1024,"temperature":0.3});
     if review {
         body["temperature"] = json!(0);
         body["response_format"] = json!({"type":"json_schema","json_schema":{"name":"parecer","strict":true,"schema":{
@@ -358,7 +372,7 @@ pub(crate) async fn generate(
     let value: Value = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(60))
+        .timeout(std::time::Duration::from_secs(150))
         .build()
         .map_err(|_| "Cliente local indisponível.")?
         .post(format!("{}/v1/chat/completions", crate::local::endpoint()))
@@ -443,7 +457,7 @@ mod tests {
         a.instructions = "Outro perfil".into();
         db.save_profile(&a).unwrap();
         assert!(plan
-            .execute(db.clone())
+            .execute(db.clone(), &mut |_| {})
             .await
             .err()
             .unwrap()

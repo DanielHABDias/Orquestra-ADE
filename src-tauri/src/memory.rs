@@ -94,6 +94,10 @@ impl MemoryStore {
             CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, position INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id,position);
+            CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, due INTEGER NOT NULL, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL, schedule TEXT NOT NULL, enabled INTEGER NOT NULL, next_run INTEGER NOT NULL, last_run INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL);
             ") .map_err(db_error)?;
         if version < 2 {
             connection.execute_batch("BEGIN IMMEDIATE;
@@ -124,6 +128,7 @@ impl MemoryStore {
                 params![PRINCIPAL_ID, principal],
             )
             .map_err(db_error)?;
+        crate::skills::load(&store)?;
         Ok(store)
     }
 
@@ -136,6 +141,62 @@ impl MemoryStore {
             .execute_batch("PRAGMA foreign_keys=ON;")
             .map_err(db_error)?;
         Ok(connection)
+    }
+
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.connect()
+            .ok()?
+            .query_row("SELECT value FROM app_settings WHERE key=?", [key], |r| {
+                r.get(0)
+            })
+            .ok()
+    }
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
+        self.connect()?
+            .execute("INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [key, value])
+            .map_err(db_error)?;
+        Ok(())
+    }
+    /// AGENTS.md kept beside the database so the user can read or reuse it elsewhere.
+    pub fn agent_file(&self, id: &str) -> PathBuf {
+        self.data_directory()
+            .join("agents")
+            .join(id)
+            .join("AGENTS.md")
+    }
+    /// Removes the agent and everything it owned. Subagents stay, without a lead.
+    pub fn delete_profile(&self, id: &str) -> Result<(), String> {
+        if id == PRINCIPAL_ID {
+            return Err("O assistente principal não pode ser excluído.".into());
+        }
+        let team = self.profiles()?;
+        let mut connection = self.connect()?;
+        let tx = connection.transaction().map_err(db_error)?;
+        for mut p in team.into_iter().filter(|p| p.parent_id == id) {
+            p.parent_id.clear();
+            let json = serde_json::to_string(&p).map_err(|_| "Perfil inválido.")?;
+            tx.execute(
+                "UPDATE agent_profiles SET profile_json=? WHERE id=?",
+                [json, p.id],
+            )
+            .map_err(db_error)?;
+        }
+        for sql in [
+            "DELETE FROM messages WHERE session_id IN (SELECT id FROM conversations WHERE agent_id=?)",
+            "DELETE FROM conversations WHERE agent_id=?",
+            "DELETE FROM memories WHERE agent_id=?",
+            "DELETE FROM embeddings WHERE agent_id=?",
+            "DELETE FROM routines WHERE agent_id=?",
+            "DELETE FROM agent_profiles WHERE id=?",
+        ] {
+            tx.execute(sql, [id]).map_err(db_error)?;
+        }
+        tx.commit().map_err(db_error)?;
+        if let Some(folder) = self.agent_file(id).parent() {
+            let _ = std::fs::remove_file(folder.join("AGENTS.md"));
+            let _ = std::fs::remove_dir(folder);
+        }
+        Ok(())
     }
 
     pub fn agent_id(&self) -> &str {
@@ -182,6 +243,11 @@ impl MemoryStore {
         profile.validate()?;
         let json = serde_json::to_string(profile).map_err(|_| "Perfil inválido.")?;
         self.connect()?.execute("INSERT INTO agent_profiles(id,profile_json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET profile_json=excluded.profile_json",params![profile.id,json]).map_err(db_error)?;
+        let file = self.agent_file(&profile.id);
+        if let Some(folder) = file.parent() {
+            let _ = std::fs::create_dir_all(folder);
+            let _ = std::fs::write(&file, profile.instruction_document());
+        }
         Ok(())
     }
     pub fn thread(&self) -> Result<Vec<SavedMessage>, String> {

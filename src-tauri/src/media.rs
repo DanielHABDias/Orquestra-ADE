@@ -147,7 +147,7 @@ impl Drop for Capture {
     }
 }
 
-fn speech_paths() -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn speech_paths() -> Result<(PathBuf, PathBuf), String> {
     let root = app_directory();
     let python = root.join("speech-venv/bin/python");
     let fast = root.join("speech-fast");

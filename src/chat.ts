@@ -1,51 +1,83 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, inject, onMounted, onUnmounted, reactive, ref, type InjectionKey } from "vue";
 import {
   applyRunEvent,
   PRINCIPAL_ID,
-  type AgentProfile,
   type ActiveRun,
-  type Message,
-  type RunRequest,
-  type RunEvent,
-  type MemoryNote,
+  type AgentProfile,
   type EmbeddingStatus,
+  type MemoryNote,
+  type Message,
+  type RunEvent,
+  type RunRequest,
 } from "./domain";
+
+interface Thread {
+  messages: Message[];
+  loaded: boolean;
+  active: ActiveRun | null;
+  acknowledged: boolean;
+  stopping: boolean;
+  saving: boolean;
+  unread: boolean;
+  error: string;
+  queue: string[];
+}
+export type AgentState = "waiting" | "working" | "failed" | "unread" | "idle";
+
 export function useChat() {
+  const desktop = isTauri();
   const profiles = ref<AgentProfile[]>([]);
   const selectedId = ref(PRINCIPAL_ID);
-  const current = computed(() =>
-    profiles.value.find((a) => a.id === selectedId.value),
-  );
-  const sessionId = computed(() => `thread-${selectedId.value}`);
-  const messages = ref<Message[]>([]);
-  const memories = ref<MemoryNote[]>([]);
-  const active = ref<ActiveRun | null>(null);
-  const stopping = ref(false);
-  const saving = ref(false);
+  const current = computed(() => profiles.value.find((a) => a.id === selectedId.value));
+  const threads = reactive<Record<string, Thread>>({});
+  const thread = (id: string): Thread =>
+    (threads[id] ??= {
+      messages: [],
+      loaded: false,
+      active: null,
+      acknowledged: false,
+      stopping: false,
+      saving: false,
+      unread: false,
+      error: "",
+      queue: [],
+    });
+  thread(PRINCIPAL_ID);
+  const open = computed(() => threads[selectedId.value]);
+  const messages = computed(() => open.value.messages);
+  const generating = computed(() => !!open.value.active);
+  const stopping = computed(() => open.value.stopping);
   const loading = ref(false);
+  const busy = computed(() => generating.value || open.value.saving || loading.value);
+  const error = computed({
+    get: () => open.value.error,
+    set: (value: string) => {
+      open.value.error = value;
+    },
+  });
+  const memories = ref<MemoryNote[]>([]);
   const memoryWorking = ref(false);
-  const profileWorking = ref(false);
-  const error = ref("");
   const memoryError = ref("");
+  const profileWorking = ref(false);
   const profileError = ref("");
-  const desktop = isTauri();
   const engine = ref<"mock" | "local">("local");
   const localAvailable = ref(false);
   const localModels = ref<string[]>([]);
   const probing = ref(false);
-  const embedding = ref<EmbeddingStatus>({
-    available: false,
-    indexed: 0,
-    model: "",
-  });
+  const embedding = ref<EmbeddingStatus>({ available: false, indexed: 0, model: "" });
   const indexing = ref(false);
-  let acknowledged = false,
-    disposed = false;
-  const generating = computed(() => active.value !== null);
-  const busy = computed(
-    () => generating.value || saving.value || loading.value,
-  );
+  const finished = new Set<(agentId: string, message: Message) => void>();
+  let disposed = false;
+
+  function stateOf(id: string): AgentState {
+    const t = threads[id];
+    if (!t) return "idle";
+    if (t.active)
+      return t.messages.at(-1)?.tools?.some((a) => a.status === "pending") ? "waiting" : "working";
+    if (!t.unread) return "idle";
+    return t.messages.at(-1)?.status === "failed" ? "failed" : "unread";
+  }
   async function refreshMemory() {
     const id = selectedId.value;
     const [notes, status] = await Promise.all([
@@ -57,21 +89,26 @@ export function useChat() {
       embedding.value = status;
     }
   }
+  async function loadThread(id: string) {
+    const t = thread(id);
+    if (t.active || t.saving) return;
+    const loaded = await invoke<Message[]>("load_thread", { agentId: id });
+    // A run may have started while the history was loading.
+    if (t.active || t.saving) return;
+    t.messages = loaded;
+    t.loaded = true;
+  }
   async function selectAgent(id: string) {
-    if (busy.value) return;
-    loading.value = true;
-    error.value = "";
+    const t = thread(id);
+    selectedId.value = id;
+    t.unread = false;
+    engine.value = profiles.value.find((a) => a.id === id)?.connection === "mock" ? "mock" : "local";
+    loading.value = !t.loaded;
     try {
-      const loaded = await invoke<Message[]>("load_thread", { agentId: id });
-      selectedId.value = id;
-      messages.value = loaded;
-      engine.value =
-        profiles.value.find((a) => a.id === id)?.connection === "mock"
-          ? "mock"
-          : "local";
+      await loadThread(id);
       await refreshMemory();
     } catch (cause) {
-      error.value = String(cause);
+      t.error = String(cause);
     } finally {
       loading.value = false;
     }
@@ -91,73 +128,85 @@ export function useChat() {
     }
   }
   function chooseEngine(value: "mock" | "local") {
-    if (busy.value) return;
-    engine.value = value;
+    if (!busy.value) engine.value = value;
   }
-  async function persist() {
-    saving.value = true;
-    const owner = selectedId.value;
-    const snapshot = messages.value
-      .slice(-2)
-      .map((m) => ({
-        ...m,
-        tools: (m.tools ?? []).map((a) => ({
-          ...a,
-          output: a.output.slice(0, 12000),
-          screenshot: undefined,
-        })),
-      }));
+  async function settle(id: string) {
+    const t = thread(id);
+    const answer = t.messages.at(-1);
+    t.active = null;
+    t.stopping = false;
+    t.saving = true;
+    t.unread = id !== selectedId.value;
+    const snapshot = t.messages.slice(-2).map((m) => ({
+      ...m,
+      tools: (m.tools ?? []).map((a) => ({
+        ...a,
+        output: a.output.slice(0, 12000),
+        screenshot: undefined,
+      })),
+    }));
     try {
-      await invoke("append_turn", { agentId: owner, messages: snapshot });
+      await invoke("append_turn", { agentId: id, messages: snapshot });
     } catch {
-      error.value = "Não foi possível guardar este turno na memória local.";
+      t.error = "Não foi possível guardar este turno na memória local.";
     } finally {
-      saving.value = false;
+      t.saving = false;
     }
+    if (answer) for (const listener of finished) listener(id, answer);
+    const next = t.queue.shift();
+    if (next && !disposed) void sendTo(id, next);
   }
-  function fail(id: string, cause: unknown) {
-    if (disposed || active.value?.runId !== id) return;
-    const message = messages.value.find(
-      (m) => m.id === active.value?.messageId,
-    );
-    if (message) message.status = "failed";
-    active.value = null;
-    stopping.value = false;
-    error.value = String(cause);
-    void persist();
-  }
-  async function requestStop(runId: string) {
+  async function requestStop(id: string, runId: string) {
     try {
       await invoke("cancel_run", { runId });
     } catch (cause) {
-      if (!disposed && active.value?.runId === runId) {
-        stopping.value = false;
-        error.value = String(cause);
+      const t = thread(id);
+      if (!disposed && t.active?.runId === runId) {
+        t.stopping = false;
+        t.error = String(cause);
       }
     }
   }
-  async function send(text: string, attachment?: { name: string; text: string }) {
+  /** Runs in the agent's own conversation, whether or not it is on screen. */
+  async function sendTo(
+    id: string,
+    text: string,
+    attachment?: { name: string; text: string },
+    mode: "mock" | "local" = "local",
+  ) {
+    const t = thread(id);
     const prompt = text.trim();
-    if (
-      !desktop ||
-      busy.value ||
-      !prompt ||
-      prompt.length > 8000 ||
-      disposed ||
-      !current.value
-    )
+    if (!desktop || disposed || !prompt || prompt.length > 8000 || !profiles.value.some((p) => p.id === id))
       return false;
-    error.value = "";
+    if (t.active || t.saving) {
+      if (t.queue.length < 5) t.queue.push(prompt);
+      return true;
+    }
+    t.error = "";
+    const inline = profiles.value.find((p) => p.id === id)?.connection === "local" ? undefined : attachment;
     const request: RunRequest = {
       runId: crypto.randomUUID(),
-      sessionId: sessionId.value,
+      sessionId: `thread-${id}`,
       messageId: crypto.randomUUID(),
-      prompt,
-      attachment: attachment?.text,
-      engine: engine.value,
-      agentId: selectedId.value,
+      // Remote agents have no separate attachment field, so the text goes in the message.
+      prompt: inline ? `${prompt}\n\nConteúdo do anexo ${inline.name}:\n${inline.text}`.slice(0, 8000) : prompt,
+      attachment: inline ? undefined : attachment?.text,
+      engine: mode,
+      agentId: id,
     };
-    messages.value.push(
+    // Claimed before the first await, so two quick sends cannot both start.
+    t.active = { ...request, sequence: -1 };
+    t.acknowledged = false;
+    if (!t.loaded)
+      try {
+        t.messages = await invoke<Message[]>("load_thread", { agentId: id });
+        t.loaded = true;
+      } catch (cause) {
+        t.active = null;
+        t.error = String(cause);
+        return false;
+      }
+    t.messages.push(
       {
         id: crypto.randomUUID(),
         role: "user",
@@ -165,68 +214,71 @@ export function useChat() {
         status: "completed",
         tools: [],
       },
-      {
-        id: request.messageId,
-        role: "assistant",
-        text: "",
-        status: "streaming",
-        tools: [],
-      },
+      { id: request.messageId, role: "assistant", text: "", status: "streaming", tools: [] },
     );
-    active.value = { ...request, sequence: -1 };
-    acknowledged = false;
     const channel = new Channel<RunEvent>();
     channel.onmessage = (event) => {
-      if (disposed || !active.value) return;
-      const message = messages.value.find(
-        (m) => m.id === active.value?.messageId,
-      );
-      if (!message || !applyRunEvent(active.value, message, event)) return;
-      if (event.type === "tool_result" && event.activity.name === "create_agent" && event.activity.status === "done") {
-        void invoke<AgentProfile[]>("list_profiles")
-          .then((items) => { if (!disposed) profiles.value = items; })
-          .catch(() => { error.value = "O agente foi criado. Reabra o aplicativo para atualizar a lista."; });
+      if (disposed || t.active?.runId !== event.runId) return;
+      const message = t.messages.find((m) => m.id === event.messageId);
+      if (!message || !applyRunEvent(t.active, message, event)) return;
+      if (event.type === "tool_result" && event.activity.status === "done") {
+        if (event.activity.name === "create_agent") void refreshProfiles();
+        const worker = event.activity.args.agentId;
+        if (typeof worker === "string" && worker && worker !== id) {
+          thread(worker).unread = worker !== selectedId.value;
+          void loadThread(worker).catch(() => {});
+        }
       }
       if (message.status !== "streaming") {
-        if (event.type === "failed") error.value = event.message;
-        active.value = null;
-        stopping.value = false;
-        void persist();
+        if (event.type === "failed") t.error = event.message;
+        void settle(id);
       }
     };
     try {
       await invoke("start_run", { request, onEvent: channel });
-      acknowledged = true;
-      if (disposed || (active.value?.runId === request.runId && stopping.value))
-        await requestStop(request.runId);
+      t.acknowledged = true;
+      if (disposed || (t.active?.runId === request.runId && t.stopping)) await requestStop(id, request.runId);
     } catch (cause) {
-      fail(request.runId, cause);
+      if (!disposed && t.active?.runId === request.runId) {
+        const message = t.messages.find((m) => m.id === request.messageId);
+        if (message) message.status = "failed";
+        t.error = String(cause);
+        void settle(id);
+      }
     }
     return true;
   }
-  async function stop() {
-    if (!active.value || stopping.value) return;
-    stopping.value = true;
-    if (acknowledged) await requestStop(active.value.runId);
+  const send = (text: string, attachment?: { name: string; text: string }) =>
+    busy.value ? Promise.resolve(false) : sendTo(selectedId.value, text, attachment, engine.value);
+  async function stop(id = selectedId.value) {
+    const t = thread(id);
+    t.queue = [];
+    if (!t.active || t.stopping) return;
+    t.stopping = true;
+    if (t.acknowledged) await requestStop(id, t.active.runId);
   }
   async function answerTool(callId: string, allow: boolean) {
     try {
       await invoke("answer_tool", { callId, allow });
-      for (const m of messages.value)
-        for (const a of m.tools ?? [])
+      for (const t of Object.values(threads))
+        for (const a of t.messages.at(-1)?.tools ?? [])
           if (a.callId === callId && a.status === "pending") a.status = allow ? "running" : "denied";
     } catch (cause) {
       error.value = String(cause);
     }
   }
-  async function saveProfile(profile: AgentProfile) {
-    if (busy.value || profileWorking.value) return false;
+  async function saveProfile(profile: AgentProfile, select = true) {
+    if (profileWorking.value) return false;
+    if (threads[profile.id]?.active) {
+      profileError.value = "Espere este agente terminar a resposta para mudar o perfil.";
+      return false;
+    }
     profileWorking.value = true;
     profileError.value = "";
     try {
       await invoke("save_profile", { profile });
       profiles.value = await invoke<AgentProfile[]>("list_profiles");
-      await selectAgent(profile.id);
+      if (select) await selectAgent(profile.id);
       return true;
     } catch (cause) {
       profileError.value = String(cause);
@@ -235,16 +287,28 @@ export function useChat() {
       profileWorking.value = false;
     }
   }
+  async function deleteProfile(id: string) {
+    if (threads[id]?.active) {
+      profileError.value = "Pare a resposta deste agente antes de excluir.";
+      return false;
+    }
+    try {
+      await invoke("delete_profile", { id });
+      profiles.value = await invoke<AgentProfile[]>("list_profiles");
+      if (selectedId.value === id) await selectAgent(PRINCIPAL_ID);
+      delete threads[id];
+      return true;
+    } catch (cause) {
+      profileError.value = String(cause);
+      return false;
+    }
+  }
   async function addMemory(content: string) {
     if (!desktop || memoryWorking.value || !content.trim()) return false;
     memoryWorking.value = true;
     memoryError.value = "";
     try {
-      await invoke("add_memory", {
-        agentId: selectedId.value,
-        id: crypto.randomUUID(),
-        content,
-      });
+      await invoke("add_memory", { agentId: selectedId.value, id: crypto.randomUUID(), content });
       await refreshMemory();
       return true;
     } catch (cause) {
@@ -285,7 +349,7 @@ export function useChat() {
       const list = await invoke<AgentProfile[]>("list_profiles");
       if (!disposed) profiles.value = list;
     } catch {
-      // The current profile remains usable if a background refresh fails.
+      // The current list remains usable if a background refresh fails.
     }
   }
   onMounted(async () => {
@@ -295,6 +359,7 @@ export function useChat() {
       profiles.value = await invoke<AgentProfile[]>("list_profiles");
       await selectAgent(PRINCIPAL_ID);
       void probeLocal();
+      for (const p of profiles.value) if (!thread(p.id).loaded) await loadThread(p.id);
     } catch (cause) {
       error.value = String(cause);
     }
@@ -302,41 +367,15 @@ export function useChat() {
   onUnmounted(() => {
     disposed = true;
     window.removeEventListener("focus", refreshProfiles);
-    if (active.value && acknowledged) void requestStop(active.value.runId);
+    for (const [id, t] of Object.entries(threads))
+      if (t.active && t.acknowledged) void requestStop(id, t.active.runId);
   });
   return {
-    profiles,
-    selectedId,
-    current,
-    sessionId,
-    messages,
-    memories,
-    generating,
-    busy,
-    saving,
-    stopping,
-    loading,
-    error,
-    memoryError,
-    memoryWorking,
-    profileWorking,
-    profileError,
-    desktop,
-    engine,
-    localAvailable,
-    localModels,
-    probing,
-    embedding,
-    indexing,
-    probeLocal,
-    chooseEngine,
-    send,
-    stop,
-    selectAgent,
-    saveProfile,
-    addMemory,
-    deleteMemory,
-    indexMemory,
-    answerTool,
+    desktop, profiles, selectedId, current, threads, messages, memories, generating, busy, stopping, loading, error,
+    memoryError, memoryWorking, profileWorking, profileError, engine, localAvailable, localModels, probing, embedding,
+    indexing, finished, stateOf, refreshMemory, refreshProfiles, probeLocal, chooseEngine, send, sendTo, stop,
+    selectAgent, saveProfile, deleteProfile, addMemory, deleteMemory, indexMemory, answerTool,
   };
 }
+export const chatKey: InjectionKey<ReturnType<typeof useChat>> = Symbol("chat");
+export const useSharedChat = () => inject(chatKey)!;

@@ -1,3 +1,5 @@
+mod agent_loop;
+mod assistant;
 mod claude_code;
 mod codex;
 mod delegate;
@@ -9,12 +11,16 @@ mod local;
 mod media;
 mod memory;
 mod nim;
+mod pilot;
 mod profile;
 mod reader;
 mod remote;
 mod runtime;
 mod search;
+mod skills;
+mod team;
 mod tools;
+mod voice;
 mod workflow;
 
 use memory::{MemoryNote, MemoryStore, SavedMessage};
@@ -55,13 +61,18 @@ async fn start_run(
     if !["mock", "local"].contains(&request.engine.as_str()) {
         return Err("Selecione execução local ou demonstração.".into());
     }
+    let assisted = profile.connection == "nim" && assistant::enabled(&store);
     // Keep explicit desktop and search actions local even after a chat model switch.
     if profile.id == profile::PRINCIPAL_ID
         && remote::configured(&profile)
-        && !(profile.connection == "nim" && nim::Operation::requested(&request.prompt).is_some())
+        && (assisted
+            || !(profile.connection == "nim"
+                && nim::Operation::requested(&request.prompt).is_some()))
         && request.attachment.is_none()
-        && (search::requested_query(&request.prompt).is_some()
-            || desktop::route(&request.prompt, &store.profiles()?)?.is_some()
+        && ((!assisted && search::requested_query(&request.prompt).is_some())
+            || desktop::route(&request.prompt, &store.profiles()?)?
+                // With the vision model available, it looks at the screen itself.
+                .is_some_and(|(tool, _)| !(assisted && tool == "read_screen"))
             || request
                 .prompt
                 .trim()
@@ -69,6 +80,7 @@ async fn start_run(
                 .starts_with("salve a resposta do "))
     {
         if profile.connection == "nim"
+            && !assisted
             && desktop::route(&request.prompt, &store.profiles()?)?
                 .is_some_and(|(tool, _)| tool == "open_application")
         {
@@ -76,6 +88,25 @@ async fn start_run(
         }
         profile.connection = "local".into();
         profile.model = "orquestra-local".into();
+    }
+    if request.engine == "local"
+        && request.attachment.is_none()
+        && (profile.connection == "local" || remote::configured(&profile))
+        && team::leads(&store, &profile)
+    {
+        let cancellation = manager.register(&request)?;
+        let manager = manager.inner().clone();
+        let gateway = gateway.inner().clone();
+        tauri::async_runtime::spawn(team::produce(
+            request,
+            cancellation,
+            manager,
+            profile,
+            gateway,
+            store,
+            move |event| on_event.send(event).map_err(|_| ()),
+        ));
+        return Ok(());
     }
     if request.engine == "local" && remote::configured(&profile) {
         if request.attachment.is_some() {
@@ -161,6 +192,15 @@ async fn list_profiles(store: State<'_, MemoryStore>) -> Result<Vec<AgentProfile
 #[tauri::command]
 async fn save_profile(profile: AgentProfile, store: State<'_, MemoryStore>) -> Result<(), String> {
     memory_call(store.inner().clone(), move |s| s.save_profile(&profile)).await
+}
+#[tauri::command]
+async fn delete_profile(id: String, store: State<'_, MemoryStore>) -> Result<(), String> {
+    memory_call(store.inner().clone(), move |s| s.delete_profile(&id)).await
+}
+#[tauri::command]
+fn agent_file(id: String, store: State<'_, MemoryStore>) -> Result<String, String> {
+    store.profile(&id)?;
+    Ok(store.agent_file(&id).to_string_lossy().into_owned())
 }
 #[tauri::command]
 async fn load_thread(
@@ -349,12 +389,14 @@ pub fn run() {
         .manage(RunManager::default())
         .manage(ToolService::default())
         .manage(media::Recorder::default())
+        .manage(voice::Voice::default())
         .setup(|app| {
             let directory = std::env::var_os("ORQUESTRA_DATA_DIR")
                 .map(std::path::PathBuf::from)
                 .unwrap_or(app.path().app_local_data_dir()?);
             let memory = MemoryStore::open(directory.join("experience.sqlite3"))
                 .map_err(std::io::Error::other)?;
+            assistant::start_clock(app.handle().clone(), memory.clone());
             app.manage(memory);
             Ok(())
         })
@@ -366,6 +408,23 @@ pub fn run() {
             cancel_run,
             list_profiles,
             save_profile,
+            delete_profile,
+            agent_file,
+            assistant::get_settings,
+            assistant::set_setting,
+            assistant::list_routines,
+            assistant::save_routine,
+            assistant::delete_routine,
+            assistant::pending_reminders,
+            assistant::dismiss_reminder,
+            skills::list_skills,
+            skills::import_skill,
+            skills::delete_skill,
+            skills::discover_skills,
+            team::draft_agent,
+            voice::speak,
+            voice::stop_speaking,
+            voice::listen,
             load_thread,
             append_turn,
             list_memories,
@@ -396,6 +455,7 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<RunManager>().cancel_all();
                 window.state::<media::Recorder>().cancel();
+                window.state::<voice::Voice>().stop();
             }
         })
         .run(tauri::generate_context!())

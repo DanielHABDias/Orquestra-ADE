@@ -5,6 +5,9 @@ pub fn route(text: &str, team: &[AgentProfile]) -> Result<Option<(&'static str, 
     if let Some(args) = crate::reader::route(text)? {
         return Ok(Some(("atlas_reader", args)));
     }
+    if let Some(plan) = crate::assistant::route(text) {
+        return Ok(Some(plan));
+    }
     let original = text.trim().trim_end_matches(['.', '!', '?']);
     let lower = original.to_lowercase();
     let s = lower

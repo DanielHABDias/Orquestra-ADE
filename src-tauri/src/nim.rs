@@ -393,11 +393,11 @@ pub(crate) async fn text_only(system: &str, task: &str) -> Result<String, String
     if !registered().await {
         return Err("NVIDIA NIM sem chave cadastrada no cofre.".into());
     }
-    let body = json!({"model":MODEL,"stream":true,"max_tokens":1024,"temperature":0.2,
+    let body = json!({"model":MODEL,"stream":true,"max_tokens":4096,"temperature":0.2,
         "messages":[{"role":"system","content":system},{"role":"user","content":task}]});
     let mut answer = String::new();
     stream_with_auth(body, None, true, |s| {
-        if answer.len() + s.len() > 16000 {
+        if answer.len() + s.len() > 32000 {
             return Err("Entrega muito longa.".into());
         }
         answer.push_str(&s);
@@ -413,12 +413,8 @@ pub async fn stream_turn(
 ) -> Result<Option<Proposal>, String> {
     stream_with_auth(body, expected, false, emit).await
 }
-async fn stream_with_auth(
-    body: Value,
-    expected: Option<Operation>,
-    vault_only: bool,
-    mut emit: impl FnMut(String) -> Result<(), String>,
-) -> Result<Option<Proposal>, String> {
+/// Sends one request to the fixed endpoint. Never retries, redirects or changes credentials.
+async fn open(body: &Value, vault_only: bool) -> Result<reqwest::Response, String> {
     let test = fixture();
     let (url, token) = if let Some(port) = test {
         (
@@ -451,7 +447,7 @@ async fn stream_with_auth(
         .post(url)
         .bearer_auth(token.trim())
         .header("Accept", "text/event-stream")
-        .json(&body)
+        .json(body)
         .send()
         .await
         .map_err(network_error)?;
@@ -471,6 +467,110 @@ async fn stream_with_auth(
         }
         _ => return Err("O endpoint NVIDIA não concluiu a solicitação.".into()),
     }
+    Ok(response)
+}
+
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: String,
+}
+/// One assistant turn with any number of tools on offer. Text streams through `emit`.
+pub async fn converse(
+    messages: &[Value],
+    tools: &[Value],
+    mut emit: impl FnMut(String) -> Result<(), String>,
+) -> Result<(String, Vec<ToolCall>), String> {
+    let mut body = json!({"model":MODEL,"stream":true,"max_tokens":2048,"temperature":0.2,"messages":messages});
+    if !tools.is_empty() {
+        body["tools"] = json!(tools);
+        body["tool_choice"] = json!("auto");
+    }
+    let mut stream = open(&body, false).await?.bytes_stream();
+    let (mut buf, mut size, mut content) = (Vec::new(), 0, String::new());
+    let mut calls: std::collections::BTreeMap<u64, ToolCall> = Default::default();
+    let mut finished = false;
+    'read: while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(network_error)?;
+        size += bytes.len();
+        if size > 4_000_000 {
+            return Err(INVALID.into());
+        }
+        buf.extend(bytes);
+        while let Some(end) = buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<_> = buf.drain(..=end).collect();
+            let line = std::str::from_utf8(&line).map_err(|_| INVALID)?;
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                continue;
+            };
+            if data == "[DONE]" {
+                finished = true;
+                break 'read;
+            }
+            let event: Value = serde_json::from_str(data).map_err(|_| INVALID)?;
+            if event.get("error").is_some() {
+                return Err(INVALID.into());
+            }
+            let choice = &event["choices"][0];
+            if choice["finish_reason"].is_string() {
+                finished = true;
+            }
+            let delta = &choice["delta"];
+            if let Some(text) = delta["content"].as_str() {
+                // Skip the blank opening some replies bring before a tool call.
+                let text = if content.is_empty() {
+                    text.trim_start()
+                } else {
+                    text
+                };
+                if !text.is_empty() {
+                    if content.len() + text.len() > 32_000 {
+                        return Err("Resposta longa demais.".into());
+                    }
+                    content.push_str(text);
+                    emit(text.to_owned())?;
+                }
+            }
+            for part in delta["tool_calls"].as_array().into_iter().flatten() {
+                let index = part["index"].as_u64().unwrap_or(0);
+                let call = calls.entry(index).or_insert_with(|| ToolCall {
+                    id: String::new(),
+                    name: String::new(),
+                    args: String::new(),
+                });
+                if let Some(id) = part["id"].as_str().filter(|_| call.id.is_empty()) {
+                    call.id = id.chars().take(192).collect();
+                }
+                call.name
+                    .push_str(part["function"]["name"].as_str().unwrap_or(""));
+                call.args
+                    .push_str(part["function"]["arguments"].as_str().unwrap_or(""));
+                if index > 15 || call.args.len() > 16_000 || call.name.len() > 80 {
+                    return Err(INVALID.into());
+                }
+            }
+        }
+    }
+    // A cut stream may carry half a command. Nothing in it runs.
+    if !finished {
+        return Err(INVALID.into());
+    }
+    let mut calls: Vec<_> = calls.into_values().filter(|c| !c.name.is_empty()).collect();
+    for (i, call) in calls.iter_mut().enumerate() {
+        if call.id.is_empty() {
+            call.id = format!("call-{i}-{}", uuid::Uuid::new_v4().simple());
+        }
+    }
+    Ok((content, calls))
+}
+
+async fn stream_with_auth(
+    body: Value,
+    expected: Option<Operation>,
+    vault_only: bool,
+    mut emit: impl FnMut(String) -> Result<(), String>,
+) -> Result<Option<Proposal>, String> {
+    let response = open(&body, vault_only).await?;
     let mut stream = response.bytes_stream();
     let mut buf = Vec::new();
     let mut size = 0;

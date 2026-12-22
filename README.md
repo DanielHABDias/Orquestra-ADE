@@ -4,17 +4,16 @@ O Orquestra ADE é um ambiente de desenvolvimento centrado em agentes de IA (*Ag
 
 O assistente principal, **Atlas** por padrão, conversa com você e pode delegar tarefas aos agentes locais que você criar. Cada agente tem nome, instruções, modelo e permissões próprios. Trocar o nome, o avatar ou a conexão não apaga o histórico.
 
-## Estado do projeto
+## O que dá para fazer
 
-O MVP está em desenvolvimento. Nesta versão, você pode:
+- Pedir ao Atlas para agir no computador: abrir e operar aplicativos, ler a tela, controlar som e mídia, criar lembretes e pesquisar na internet com fontes.
+- Falar com ele por ditado ou no modo mãos livres, com a palavra “Atlas”.
+- Criar agentes com personalidade em `AGENTS.md`, skills importadas, modelo próprio e memória separada.
+- Delegar tarefas com `@Nome` e acompanhar os subagentes de cada líder no painel Equipe.
+- Montar fluxos em que a saída de um agente entra no próximo, e rotinas com horário.
+- Usar modelo local, NVIDIA NIM, ChatGPT pelo Codex CLI, Claude Code ou APIs com chave própria.
 
-- Personalizar o assistente e criar agentes com instruções, avatar, modelo e permissões individuais.
-- Conversar com um modelo local via `llama.cpp`, acompanhar a resposta conforme ela chega e cancelar a geração.
-- Retomar conversas e recuperar lembranças com busca textual em SQLite e, opcionalmente, embeddings locais.
-- Delegar tarefas a agentes locais. O agente delegado responde em texto e não executa ferramentas durante a delegação.
-- Usar ferramentas para ler arquivos em pastas autorizadas, pesquisar na web, listar ou abrir aplicativos e capturar a tela em X11. Quando solicitadas pela IA, a abertura de aplicativos e a captura exigem confirmação.
-
-Claude, Codex e OpenCode já podem ser selecionados nos perfis, mas **a execução e a autenticação externas ainda não estão integradas**. A seleção não aciona um modelo local no lugar do provedor. Skills podem ser vinculadas ao perfil, mas ainda não são carregadas. Voz, interpretação de capturas e controle de mouse e teclado não fazem parte deste MVP.
+Ações sensíveis e envio de conteúdo pessoal pedem confirmação. O controle de janelas exige X11. Veja [Atlas, agentes e equipe](docs/assistente.md) e o que falta validar no [handoff](HANDOFF.md).
 
 ## Rodar no Linux
 
@@ -76,6 +75,7 @@ Para testar a janela real, prepare Python 3, `tauri-driver` e `WebKitWebDriver`,
 
 ## Documentação
 
+- [Atlas, agentes e equipe](docs/assistente.md).
 - [Arquitetura e decisões](docs/architecture.md), incluindo os padrões estudados no OpenBot e no OpenCode.
 - [Agentes, ferramentas e permissões](docs/agents-and-tools.md).
 - [Modelos locais e memória semântica](docs/local-ai.md).

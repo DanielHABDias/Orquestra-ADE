@@ -64,13 +64,20 @@ pub async fn status() -> LocalStatus {
         models,
     }
 }
-struct Emitter<F> {
+pub(crate) struct Emitter<F> {
     request: RunRequest,
     sequence: u32,
     emit: F,
 }
 impl<F: FnMut(RunEvent) -> Result<(), ()>> Emitter<F> {
-    fn send(&mut self, kind: EventKind) -> Result<(), String> {
+    pub(crate) fn new(request: RunRequest, emit: F) -> Self {
+        Self {
+            request,
+            sequence: 0,
+            emit,
+        }
+    }
+    pub(crate) fn send(&mut self, kind: EventKind) -> Result<(), String> {
         let event = RunEvent {
             run_id: self.request.run_id.clone(),
             session_id: self.request.session_id.clone(),
@@ -81,6 +88,50 @@ impl<F: FnMut(RunEvent) -> Result<(), ()>> Emitter<F> {
         self.sequence += 1;
         (self.emit)(event).map_err(|_| "A janela foi fechada.".into())
     }
+}
+/// Turns that may be repeated to the provider the user chose for this conversation.
+pub(crate) fn shareable(m: &SavedMessage) -> bool {
+    m.status == "completed"
+        && !m.text.trim().is_empty()
+        && !crate::delegate::sensitive(&m.text)
+        && !m.tools.iter().any(|a| {
+            a.args.get("documento").is_some()
+                || crate::assistant::private(&a.name)
+                || matches!(a.name.as_str(), "desktop_windows" | "atlas_reader")
+        })
+}
+/// Recent conversation before the request, only when the user turned this on.
+pub(crate) fn with_history(store: &MemoryStore, profile: &AgentProfile, prompt: &str) -> String {
+    if store.setting(crate::assistant::HISTORY).as_deref() != Some("1") {
+        return prompt.to_owned();
+    }
+    let history = store
+        .scoped(&profile.id)
+        .and_then(|s| s.thread())
+        .unwrap_or_default();
+    let recent: Vec<_> = history
+        .iter()
+        .rev()
+        .filter(|m| shareable(m))
+        .take(8)
+        .collect();
+    if recent.is_empty() {
+        return prompt.to_owned();
+    }
+    let lines = recent
+        .into_iter()
+        .rev()
+        .map(|m| {
+            let who = if m.role == "user" {
+                "Usuário"
+            } else {
+                "Você"
+            };
+            format!("{who}: {}", m.text.chars().take(1500).collect::<String>())
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    format!("Conversa até aqui, para contexto:\n{lines}\n\nMensagem atual:\n{prompt}")
 }
 #[derive(Default)]
 struct Call {
@@ -446,8 +497,19 @@ Memórias do usuário:
                     } else {
                         id
                     };
-                    let needs_approval = tools::approval_required(&call.name)
-                        || (bound && args.get("alvo").is_some());
+                    // In assistant mode, asking for it directly is the permission.
+                    let trusted = direct.is_some()
+                        && crate::assistant::enabled(&store)
+                        && match call.name.as_str() {
+                            "open_application" => true,
+                            "delegate_agent" | "delegate_codex" => plan
+                                .as_ref()
+                                .is_some_and(|p| !crate::team::asks_first(&store, p.agent())),
+                            _ => false,
+                        };
+                    let needs_approval = !trusted
+                        && (tools::approval_required(&call.name)
+                            || (bound && args.get("alvo").is_some()));
                     let mut activity = Activity {
                         call_id: id.clone(),
                         name: call.name.clone(),
@@ -480,7 +542,17 @@ Memórias do usuário:
                             reserve_action(&store, &request.run_id)?;
                         }
                         if let Some(plan) = plan {
-                            plan.execute(store.clone()).await
+                            plan.execute(store.clone(), &mut |activity: Activity| {
+                                let _ = emitter.send(if activity.status == "running" {
+                                    EventKind::ToolRequest {
+                                        activity,
+                                        requires_approval: false,
+                                    }
+                                } else {
+                                    EventKind::ToolResult { activity }
+                                });
+                            })
+                            .await
                         } else {
                             match store.profile(&profile.id) {
                                 Ok(current)
@@ -612,7 +684,7 @@ Memórias do usuário:
         if cancelled {
             Err("Cancelado".to_owned())
         } else {
-            tokio::select! {biased;_=cancellation.changed()=>Err("Cancelado".to_owned()),result=tokio::time::timeout(Duration::from_secs(180),work)=>result.unwrap_or_else(|_|Err("O modelo demorou demais. Tente uma tarefa menor.".into()))}
+            tokio::select! {biased;_=cancellation.changed()=>Err("Cancelado".to_owned()),result=tokio::time::timeout(Duration::from_secs(1500),work)=>result.unwrap_or_else(|_|Err("O modelo demorou demais. Tente uma tarefa menor.".into()))}
         }
     };
     gateway.cleanup(&request.run_id);
@@ -657,7 +729,7 @@ fn finish_action(store: &MemoryStore, run: &str, status: &str) -> Result<(), Str
     Ok(())
 }
 
-async fn approve_nim<F: FnMut(RunEvent) -> Result<(), ()>>(
+pub(crate) async fn approve<F: FnMut(RunEvent) -> Result<(), ()>>(
     emitter: &mut Emitter<F>,
     gateway: &ToolService,
     activity: &Activity,
@@ -726,7 +798,7 @@ async fn nim_cycle<F: FnMut(RunEvent) -> Result<(), ()>>(
         output: String::new(),
         screenshot: None,
     };
-    let ok = approve_nim(emitter, gateway, &action).await?;
+    let ok = approve(emitter, gateway, &action).await?;
     action.status = if ok { "done" } else { "denied" }.into();
     action.output = if ok {
         "Envio autorizado."
@@ -771,7 +843,7 @@ async fn nim_cycle<F: FnMut(RunEvent) -> Result<(), ()>>(
         screenshot: None,
     };
     if !matches!(operation, Operation::Sum(..)) {
-        if !approve_nim(emitter, gateway, &activity).await? {
+        if !approve(emitter, gateway, &activity).await? {
             activity.status = "denied".into();
             activity.output = "Ação recusada ou expirada.".into();
             emitter.send(EventKind::ToolResult { activity })?;
@@ -891,7 +963,8 @@ pub async fn produce_remote(
                     emitter.send(EventKind::ToolResult{activity})?;
                     if !ok{return Ok("Envio ao Claude Code recusado.".to_owned())}
                 }
-                if profile.connection!="nim"{return crate::remote::complete(&profile,&request.prompt).await}
+                if profile.connection!="nim"{return crate::remote::complete(&profile,&with_history(&store,&profile,&request.prompt)).await}
+                if crate::assistant::enabled(&store){return crate::agent_loop::run(&request,&profile,&store,&gateway,&mut emitter,&cancel_check).await}
                 nim_cycle(&request,&store,&gateway,&mut emitter,&cancel_check).await
             } => Some(result),
         }

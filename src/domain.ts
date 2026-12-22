@@ -18,6 +18,48 @@ export interface AgentProfile {
   permissions: Permissions;
   skillIds: string[];
   customSkill?: string;
+  workspace?: string;
+  parentId?: string;
+  autoSubagents?: boolean;
+}
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  body: string;
+}
+export interface Routine {
+  id: string;
+  agentId: string;
+  title: string;
+  prompt: string;
+  schedule: string;
+  enabled: boolean;
+  nextRun: number;
+  lastRun: number;
+}
+export interface AppSettings {
+  assistantMode: boolean;
+  shareHistory: boolean;
+  speak: boolean;
+  city: string;
+}
+export const connectionNames: Record<string, string> = {
+  local: "Local",
+  nim: "NVIDIA",
+  codex: "ChatGPT",
+  "claude-code": "Claude Code",
+  "claude-api": "Claude API",
+  "openai-api": "OpenAI API",
+  mock: "Demonstração",
+};
+/** Subagents reported by the latest answer that used a team. */
+export function teamOf(messages: Message[]): Activity[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const team = (messages[i].tools ?? []).filter((a) => a.name === "subagent");
+    if (team.length) return team;
+  }
+  return [];
 }
 export const PRINCIPAL_ID = "sol"; // Stable private identity; display name is fully editable.
 export const principalPolicy = {

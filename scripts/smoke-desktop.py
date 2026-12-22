@@ -134,7 +134,7 @@ def main():
         click('.send-button')
 
     def settled():
-        wait(lambda: js("return !document.querySelector('.stop-button')&&!document.querySelector('.settings-button').disabled"), 'run settled', 120)
+        wait(lambda: js("return !document.querySelector('.stop-button')&&document.querySelector('.thread').getAttribute('aria-busy')!=='true'"), 'run settled', 120)
 
     def open_options():
         click('.settings-button')

@@ -1,78 +1,51 @@
 # Handoff do Orquestra ADE
 
-## Estado em 22/12/2026
+Atualizado em 22/12/2026. Código, instalação e `main` estão na mesma versão.
 
-**Publicado na main até `f8d9c94`:** Atlas abre direto na conversa, com avatar no topo da lateral, agentes logo abaixo, menu de três pontos por perfil, botão para criar agentes e Configurações no rodapé. Aparência e imagem própria ficam visíveis ao criar ou editar. Ferramentas comuns não exigem escolha por perfil; ações sensíveis ainda pedem confirmação. Os atalhos da área de trabalho e da barra do GNOME foram atualizados, com arredondamento discreto nos cantos brancos do ícone.
+## O que funciona
 
-**Instalado no mesmo atalho Linux, ainda sem publicar o código:** Atlas com pesquisa natural e fontes, ações locais, seletor de modelo sem perder identidade ou histórico, anexos com OCR local, ditado editável com forma de onda e delegação com tarefa e retorno nas conversas de ambos os agentes. O ditado sintético funcionou, mas apresentou erros de reconhecimento; falta validar precisão e latência com microfone físico. OCR não equivale a análise visual geral.
+- **Atlas**: comandos diretos, ferramentas em cadeia, controle de janelas, leitura da tela, lembretes, voz, pesquisa com fontes e delegação.
+- **Agentes**: `AGENTS.md` por agente, skills importadas, subagentes visíveis, rotinas, fluxos e Codex em pasta de trabalho.
+- **Interface**: conversas em paralelo por agente, painel Equipe, Markdown e temas claro e escuro.
 
-**Conexões:** Codex via login foi validado no app. Claude Code por login oficial é separado da Anthropic API e passou com CLI simulado; o CLI oficial não foi encontrado neste Linux e falta confirmar login e execução reais pela assinatura. Claude Desktop instalado não substitui o CLI. As rotas OpenAI e Anthropic por API são separadas, sem fallback pago, e ainda não passaram em teste real. O MCP local cria rascunhos para revisão; criação pelo navegador não foi validada. Abrir aplicativos, listar e focar janelas e manipular arquivos na pasta autorizada foram testados; controle geral de cliques e digitação segue pendente.
+Detalhes em [assistente](docs/assistente.md), [arquitetura](docs/architecture.md), [fluxos](docs/fluxos.md) e [NVIDIA](docs/nim.md).
 
-## P0. Atlas com NVIDIA hospedada, sem depender de LLM local
+## Evidência
 
-O Atlas é o orquestrador leve do ADE e a alternativa quando a cota do Claude ou do ChatGPT acabar, não o substituto diário desses serviços. O app, ferramentas, histórico e memória ficam no Linux. A nova direção é tirar o Qwen/llama.cpp do papel de modelo de conversa do Atlas e usar um modelo NVIDIA Nemotron via NIM hospedado, desde que o protótipo passe. Não remover o motor, os pesos ou o serviço local antes desse aceite. A migração é da LLM de conversa: Whisper, OCR e embeddings locais ficam separados e não devem ser removidos por tabela.
+- 47 testes Rust e 10 de interface.
+- Janela real com provedor simulado: cadeia de ferramentas, recusa, equipe em etapas, rotina, lembrete e Calculadora operada de verdade.
+- Regressões de NIM, delegação e fluxos.
+- Codex real criou um arquivo na pasta de trabalho, pela linha de comando com os argumentos do app.
+- Voz sintética transcrita com a palavra “Atlas”.
 
-- **Referência:** [OpenUltron](https://github.com/codeWithNitish01/OpenUltron), especialmente o [adaptador NIM](https://codewithnitish01.github.io/OpenUltron/api-reference/ultron/engine/nim/) para isolar o provedor da orquestração. É a referência para o Atlas como assistente principal: voz, pesquisa, uso de ferramentas e ações no desktop com limites claros, além da integração com a NVIDIA. Usar como inspiração, sem importar a stack nem assumir que o modo de controle do desktop Windows se aplica ao Linux. Manter Tauri, Vue e o backend Rust do Orquestra.
-- **Viabilidade:** a [NVIDIA documenta acesso hospedado para prototipagem](https://docs.api.nvidia.com/nim/docs/run-anywhere); isso não é promessa de serviço gratuito permanente, quota ilimitada ou elegibilidade desta conta. Conferir modelo, termos e limite no [catálogo oficial](https://build.nvidia.com/explore/discover). Usar um Nemotron disponível com streaming e chamadas de ferramentas; o [Nemotron 3.5 Super VL](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/apireference) é o modelo testado no app instalado. Ainda não está aprovado para substituir o Qwen.
-- **Chaves:** o cadastro principal é em **Configurações → Conexões e credenciais → NVIDIA NIM**, no cofre nativo do Linux. A chave fica oculta por padrão; o olhinho revela por até 10 segundos e volta a ocultar ao perder o foco ou sair. Sem cofre, não gravar em texto puro. Nunca guardar chaves em Git, logs, evidências ou banco do app. Chaves adicionais só para separar ambiente/uso legítimo ou rotação e revogação, não para acumular cota ou contornar limites. Em `429`, respeitar a espera e sinalizar indisponibilidade se persistir; sem rodízio de credenciais e sem troca automática para API paga. Ver [gestão de chaves da NVIDIA](https://docs.nvidia.com/ngc/ngc-user-guide).
-- **Privacidade e identidades:** encaminhar ao provedor apenas o contexto necessário. Não enviar por padrão arquivos, memórias, anexos privados ou código corporativo. Se o caso não puder ser tratado por um provedor autorizado, explicar o limite. Agentes podem manter conexões próprias (Codex, Claude etc.); não confundir login do produto com chave e faturamento de API. Trocar o motor não muda identidade nem histórico de Atlas ou dos agentes.
+## Falta validar
 
-**Validação:** 14 verificações com endpoint simulado cobriram streaming, ferramentas, cancelamento, timeout e cota. Pelo atalho real, dois casos isolados passaram com Nemotron hospedado: fotossíntese em 3,55 s até o primeiro texto (Qwen: 12,20 s, com erro factual) e Java em 5,11 s (Qwen: 2,26 s; ambos compilaram). Evidências locais: `work/smoke-nim/report.json` e `work/nim-real/{report.json,avaliacao.md}`. Amostra pequena; a rodada de ferramentas e Fluxos abaixo amplia a validação, mas ainda não autoriza remover Qwen.
+1. Modo assistente com o Nemotron real. O perfil de teste não acessa a chave do cofre, por proteção.
+2. Imagem da tela no Nemotron. Se for recusada, o Atlas segue só com o texto lido.
+3. Mãos livres com microfone físico.
+4. Claude Code: o CLI não está instalado neste Linux.
+5. Wayland: tela e janelas funcionam só em X11.
 
-**Novas validações de 22/12 (instalação local, sem publicação de código):**
+## Próximas melhorias
 
-- Ciclo de ferramentas do Nemotron: soma 17 + 25 = 42 (5,82 s) e abertura da Calculadora confirmada no Linux (7,73 s). O modelo propõe, o backend valida e autoriza localmente, executa uma única vez e devolve resultado mínimo ao modelo. 42 verificações simuladas passaram, incluindo recusa, cancelamento, duplicata, argumentos inválidos, timeout e 401/429. Evidências: `work/nim-loop-{real,mock}/report.json`.
-- Ferramentas ampliadas: abriu Caracteres (8,83 s), listou arquivo sintético na pasta autorizada (6,80 s) e renomeou para `final.txt` sem alterar conteúdo (6,30 s), com NVIDIA real. Também permite localizar, ler e criar documentos vazios. Pasta autorizada e revogável em **Configurações → Pasta do Atlas**; por enquanto documentos `.txt`, `.md`, `.csv` diretamente na pasta, sem enviar nomes/conteúdo privados ao modelo. 59 verificações simuladas passaram, inclusive revogação, links e sobrescrita; ajuste final de apresentação testado em simulação. Evidências: `work/folder-{real,final}/report.json`.
-- Controle de desktop: listar, identificar e focar janelas em X11; abrir e ampliar leitor HTTPS isolado (sem cookies, scripts, formulários ou credenciais do navegador pessoal). Testadas duas janelas reais, com foco preservado na outra ao ampliar o leitor; 14 verificações passaram. Wayland teve recusa segura simulada; não há controle geral de abas, cliques, digitação ou integração com sessão pessoal. Evidências: `docs/janelas-atlas.md`, `work/reader-final/report.json`.
+- Gmail e Agenda.
+- Conversa em grupo com vários agentes.
+- Fluxos com ramificação geral e paralelismo.
 
-## P0. Pesquisa confiável sem comando especial
+## Regras
 
-Fatos atuais devem disparar pesquisa sem o usuário escrever “pesquise”. Separar a decisão de pesquisar, a busca e a leitura da fonte do modelo escolhido. Mostrar a consulta para aprovação quando necessário e bloquear o envio de dados privados. Aceitar tentativas limitadas e canceláveis, citar só fontes consultadas e não inventar data ou resultado quando a evidência falhar. Validar tanto a descrição sem spoilers quanto a pergunta de estreia de Doomsday, uma segunda pergunta atual e uma tarefa simples que não precisa de internet.
+- Um app, um Atlas, o mesmo atalho. Preservar banco, histórico e perfis.
+- Chave NVIDIA só no cofre do Linux. Sem rodízio de chaves e sem troca automática para API paga.
+- Envio de conteúdo pessoal só com escolha explícita. Não apresentar simulação como chamada real.
+- Manter o Qwen local até o item 1 ser validado.
+- OpenUltron é Apache-2.0: portar com atribuição. OpenBot é não comercial: reimplementar, sem copiar código ou arte.
 
-Manter busca e leitura de páginas independentes e limitar a troca entre rotas elegíveis sem alternar credenciais.
+## Compilar e instalar
 
-**Validação pelo atalho:** descrição de Doomsday sem spoilers, estreia brasileira citada com apoio da Ingresso.com (Marvel e Disney devolveram 403), versão do Rust em fontes oficiais, falha de rede sem inventar resposta e ação local sem chamar a nuvem. Teste da pesquisa com Nemotron simulado, não com o provedor real. Evidências: `work/search-after/results.json` e `work/search-{nim,offline}/report.json`.
+```bash
+npm run tauri -- build --debug --no-bundle
+```
 
-## Interface, agentes e workflows
-
-- **[OpenBot](https://github.com/openbot-hub/openbot)** é a referência para o visual do app e para a organização e orquestração dos agentes. Estudar a barra lateral, a seleção de agente e como o trabalho passa de um agente para outro, sem copiar identidade visual nem criar dependência. O OpenUltron fica como referência do Atlas e das ferramentas do assistente, não da interface de equipe.
-- **Editor visual genérico, inspirado no n8n:** em **Configurações → Fluxos → Novo fluxo**, cada fluxo começa com um canvas vazio. Os cartões têm portas conectáveis, posições persistentes e zoom. O motor segue as arestas de Início até Fim, passando a saída de um nó à entrada do próximo. Produção de vídeo é um exemplo opcional, não uma estrutura obrigatória.
-- **Nós e execução:** Chat com agente, Revisão manual e Agente revisor. A revisão pausa ou devolve com limite de tentativas; a Edição recebe a entrega aprovada, não a rejeitada nem a instrução de correção. Andamento, erros (X), entradas e saídas podem ser inspecionados por nó. O Atlas inicia fluxo salvo com `/fluxo Nome` e confirmação. Sem publicação automática.
-- **Validação:** 14 verificações com Qwen real, 21 simuladas e quatro de preservação dos fluxos anteriores, pelo mesmo atalho. Evidências locais em `work/graph-local/`, `work/graph-fixture-final/` e `work/graph-import/`. Próximas iterações: abertura de chat flutuante a partir do nó quando faltar entrada, chamada por linguagem natural no Atlas e ciclos explícitos além da devolução de revisão, com limites. Nós de skills, ramificações gerais e paralelismo ficam para depois.
-
-**Agentes em 22/12:** delegação por nome em pedidos naturais, via reconhecimento local determinístico inclusive com Nemotron selecionado. Cada agente tem instruções, três skills textuais locais e uma personalizada; troca de conexão preserva ID e histórico. O retorno aparece nos dois chats, com confirmação e sem repassar memória, histórico ou anexos. 18 verificações pelo atalho passaram (provedores controlados). Codex por login ChatGPT detectado pelo CLI e interface; Claude Code CLI ausente, execução real pendente. Skills não executam scripts. Evidências: `work/agents-final/report.json` e `docs/integracoes-atlas.md`.
-
-**Fluxos em 22/12:** a última rodada foi interrompida pela cota do Codex, mas os relatórios salvos antes do bloqueio confirmam 21 verificações de regressão e 13 de fluxo misto (modelo local + NIM simulado). O painel permite iniciar por pedido natural ao Atlas, conversar com autor no nó de revisão, pré-visualizar apenas entrega aprovada para o provedor externo, suspender em 429 e retomar somente o nó pendente. Recusa não gera tráfego; resposta tardia é descartada; histórico privado e rascunhos rejeitados não são encaminhados. Build instalado em 07h52; 36 testes Rust passaram. Evidências: `work/flows-regression/report.json`, `work/flows-mixed/report.json`, `work/flows-rust.log`. Falta revisar o diff final da rodada, confirmar fluxo com NVIDIA real e dependências restantes de Qwen, sem manifestar simulação como inferência real.
-
-## Engenharia reversa e paridade funcional (22/12)
-
-- Skill do projeto: `.agents/skills/engenharia-reversa/SKILL.md`. Metodologia adaptada de [Understand Anything](https://github.com/KnowifyLab/Understand-Anything) (97,3 mil estrelas na consulta de 22/12, MIT, revisão `3fcd42f`), para análise de fontes e portabilidade incremental, sem instalar toolkit de exploração ou depender de pipeline externo.
-- Referências locais em `~/Downloads/ADR Referências/`: `OpenUltron` (revisão `655b514d`, Apache-2.0 e NOTICE com OpenJarvis) é a referência principal dos poderes do Atlas; `openbot` (revisão `9cb54399`, PolyForm Noncommercial 1.0.0 e NOTICE) é a referência da execução, gestão, skills e interação dos agentes. OpenCode apenas como referência auxiliar se necessário. OpenWrt é um sistema para roteadores, não é a referência do assistente.
-- Objetivo: paridade funcional, reconstruindo os componentes úteis no Rust e Vue existentes. Mapear antes de implementar: ciclo de raciocínio, roteamento de ferramentas, contexto/checkpoints, ações no desktop, pesquisa, conectores, execução e coordenação de agentes. Não traduzir cegamente toda a árvore de uma vez. A licença não comercial do OpenBot não concede uso comercial; reconstruir seu comportamento com implementação independente, sem copiar seu código ou ativos. Portar trechos Apache-2.0 do OpenUltron apenas com atribuição e licenças preservadas.
-- **Mapa elaborado:** `docs/paridade-atlas.md` no checkout local; 16 capacidades e 75 referências de código com lacunas, prioridades e critérios de teste. O ciclo de ferramentas identificado como lacuna principal foi implementado nas fatias acima.
-- Sequência de trabalho: (1) mapa de paridade dos dois projetos, com revisão, caminhos, funções e testes; (2) núcleo Atlas via NVIDIA real e ciclo de ferramentas; (3) controle local de arquivos, apps, navegador e janelas por APIs suportadas do Linux (separar X11/Wayland, sem privilégios administrativos e com controles revogáveis); (4) agentes OpenBot: identidade, skills, conexões CLI oficiais, histórico, delegação e retorno; (5) fluxos e comunicação, testes integrados e revisão final pelo atalho. Concluir uma fatia validada, passar o resultado ao Dot e seguir a próxima; evitar repetir trabalho já concluído. Registrar evidência e limites.
-- Se algum provedor, mic, sessão gráfica ou login estiver indisponível, usar testes isolados ou avançar para fatia independente. Só pedir intervenção quando indispensável. Sem envio automático de dados privados ou chaves para provedores e sem ações externas ou sensíveis além do autorizado. Não substituir o app instalado nem excluir a LLM local enquanto existir dependência.
-
-## Como retomar neste checkout
-
-- **Uma versão, um Atlas.** Evoluir o Orquestra ADE que já está instalado no Linux e que Daniel abre pela área de trabalho ou barra do GNOME. Não criar um segundo app, atalho, serviço permanente ou outro assistente principal de teste. Preservar a identidade e o perfil do Atlas, histórico, banco e configurações. Fixtures ou simulações isoladas podem complementar os testes, mas a validação final é no mesmo app instalado e no mesmo Atlas.
-- **Portar trechos concretos para Rust.** Ler o código-fonte do [OpenUltron](https://github.com/codeWithNitish01/OpenUltron) para selecionar trechos do adaptador NVIDIA/NIM e do uso de ferramentas do assistente; do [OpenCode](https://github.com/anomalyco/opencode), consultar e reaproveitar apenas trechos úteis de provedores, busca e execução de ferramentas que atendam aos requisitos. Adaptar a lógica ao backend Tauri/Rust existente, sem copiar o app inteiro, importar a stack ou reinstalar o OpenCode. O OpenBot segue como referência funcional de interface e orquestração, não como motor do Atlas; não incorporar seu código não comercial.
-- **Rastrear o reaproveitamento.** Para cada trecho portado, registrar projeto, revisão e caminho de origem. Verificar a licença do arquivo e de dependências antes de copiar, conservar avisos e atribuições aplicáveis da [licença do OpenCode](https://github.com/anomalyco/opencode/blob/dev/LICENSE) e da [licença do OpenUltron](https://github.com/codeWithNitish01/OpenUltron/blob/main/LICENSE), incluindo NOTICE quando aplicável, e documentar as adaptações. Não incorporar código ou assets de licença incompatível, nem fluxos ofensivos ou ações originadas de conteúdo não confiável.
-- **Uma entrega verificável por vez.** Conferir mudanças locais e preservar o trabalho existente. Começar pela primeira pendência da próxima entrega; validar cada fatia pelo atalho real, registrar evidência e só então passar à próxima. O Dot coordena a sequência e mantém este handoff; o worker consulta o arquivo e devolve resultados e bloqueios, sem editá-lo.
-
-## Regra de avanço e bloqueios
-
-- Implementar para o NIM hospedado da NVIDIA usando o endpoint oficial elegível para prototipagem. Começar com uma única chave autorizada; não abrir contas adicionais ou alternar chaves para contornar cota. Não coletar segredos em chat, logs ou Git e não habilitar rota paga automaticamente.
-- A falta de chave, a cota ou a indisponibilidade da NVIDIA não deve parar a implementação: validar o contrato, streaming e falhas com um endpoint simulado, anotar a validação real pendente e avançar para outra tarefa independente. Não apresentar simulação como chamada real nem retirar o Qwen antes de validar a substituição.
-- Só pedir intervenção do Daniel se a etapa depender de um dado ou ação dele e não restar trabalho útil em paralelo. Se precisar de chave real para concluir, orientar o cadastro local seguro. Ao fechar cada entrega, devolver evidências e pendências ao Dot para ele encaminhar a próxima, sem editar o handoff.
-
-## Próxima entrega (ponto de retomada)
-
-1. A janela de cinco horas do Codex acabou durante a rodada dos Fluxos. Na retomada, ler `work/flows-mixed/report.json` e `work/flows-regression/report.json` (ambos aprovados), conferir o estado parcial e terminar a validação ponta a ponta com NVIDIA real usando dados sintéticos. Não repetir sem necessidade os 34 cenários já aprovados. Confirmar execução por conexão do agente, retomada sem duplicar e falhas; conferir dependências de Qwen antes de retirar a inferência local.
-2. Validar pesquisa com fontes e delegação ponta a ponta com Nemotron real onde ainda houve apenas simulação. Completar tratamento de contexto em etapas/checkpoints, uso mínimo de ferramentas e cota. Sem fallback pago ou remoção prematura do Qwen.
-3. Validar Claude Code com CLI oficial e login por assinatura, mantendo rota separada da Anthropic API. Continuar paridade da gestão de agentes e, depois da fatia de Fluxos, evolução de nós de skills, ramificações e paralelismo.
-4. Evoluir controle do computador por APIs suportadas (navegação e ações em janelas selecionadas com autorização, sem acessar credenciais ou sessão pessoal sem autorização), melhorar alcance dos arquivos autorizados e validar Wayland e microfone físico. Manter interface enxuta.
-
-Pontos de entrada da rodada local: `src-tauri/src/{local,search,remote,codex,delegate,desktop}.rs`, `src/App.vue` e `src-tauri/src/{media.rs,speech.py}`. Ver também [Arquitetura](docs/architecture.md), [Agentes e ferramentas](docs/agents-and-tools.md) e [IA local](docs/local-ai.md). A nota `docs/integracoes-atlas.md` ainda está apenas no checkout.
-
-As notas `docs/nim.md`, `docs/fluxos.md`, `docs/paridade-atlas.md`, `docs/janelas-atlas.md` e relatórios de `work/` estão no checkout local, não na publicação deste handoff. O código da rodada continua local e não integra o commit de documentação.
+```bash
+python3 scripts/install-desktop.py
+```

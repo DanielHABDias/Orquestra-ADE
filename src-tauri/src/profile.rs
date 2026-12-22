@@ -64,10 +64,18 @@ pub struct AgentProfile {
     pub skill_ids: Vec<String>,
     #[serde(default)]
     pub custom_skill: String,
+    /// Folder where a CLI agent may read, write and run commands. Empty means text only.
+    #[serde(default)]
+    pub workspace: String,
+    /// Lead agent when this one is a subagent.
+    #[serde(default)]
+    pub parent_id: String,
+    #[serde(default)]
+    pub auto_subagents: bool,
 }
 impl AgentProfile {
     pub fn principal() -> Self {
-        Self{id:PRINCIPAL_ID.into(),name:"Atlas".into(),specialty:String::new(),description:String::new(),draft:false,avatar:"ceramic".into(),instructions:"Ajude a organizar o trabalho e a coordenar agentes. Responda em português brasileiro, com clareza e objetividade.".into(),connection:"local".into(),model:"orquestra-local".into(),permissions:Permissions::default(),skill_ids:vec![],custom_skill:String::new()}
+        Self{id:PRINCIPAL_ID.into(),name:"Atlas".into(),specialty:String::new(),description:String::new(),draft:false,avatar:"ceramic".into(),instructions:"Ajude a organizar o trabalho e a coordenar agentes. Responda em português brasileiro, com clareza e objetividade.".into(),connection:"local".into(),model:"orquestra-local".into(),permissions:Permissions::default(),skill_ids:vec![],custom_skill:String::new(),workspace:String::new(),parent_id:String::new(),auto_subagents:false}
     }
     pub fn with_shared_permissions(mut self) -> Self {
         self.permissions = Permissions {
@@ -85,6 +93,28 @@ impl AgentProfile {
         for (id, label, body) in SKILLS {
             if self.skill_ids.iter().any(|k| k == id) {
                 doc.push_str(&format!("\n\n## {label} ({id})\n{body}"))
+            }
+        }
+        let library: Vec<_> = self
+            .skill_ids
+            .iter()
+            .filter_map(|id| crate::skills::get(id))
+            .collect();
+        if !library.is_empty() {
+            doc.push_str("\n\n## Suas skills\nSiga a skill cuja descrição combinar com a tarefa.");
+            // The local model has a small context window.
+            let mut budget = if self.connection == "local" {
+                5_000
+            } else {
+                60_000
+            };
+            for s in library {
+                let body: String = s.body.chars().take(budget).collect();
+                budget -= body.chars().count();
+                doc.push_str(&format!(
+                    "\n\n### {}\nQuando usar: {}\n\n{body}",
+                    s.name, s.description
+                ));
             }
         }
         if !self.custom_skill.trim().is_empty() {
@@ -105,13 +135,30 @@ impl AgentProfile {
             || self.name.chars().count() > 40
             || self.specialty.chars().count() > 80
             || self.description.chars().count() > 600
-            || self.instructions.chars().count() > 8000
+            || self.instructions.chars().count() > 24_000
             || (self.connection != "mock" && self.model.trim().is_empty())
             || self.model.len() > 200
             || self.custom_skill.chars().count() > 2000
             || self.skill_ids.len() > 32
         {
             return Err("Preencha um nome de até 40 caracteres e uma configuração válida.".into());
+        }
+        let home = std::env::var("HOME").unwrap_or_default();
+        if !self.workspace.is_empty()
+            && (self.workspace.len() > 4096
+                || !std::path::Path::new(&self.workspace).is_absolute()
+                || self.workspace.contains("/../")
+                || self.workspace.contains("/.")
+                || matches!(self.workspace.trim_end_matches('/'), "" | "/home" | "/tmp")
+                || self.workspace.trim_end_matches('/') == home
+                || !std::path::Path::new(&self.workspace).is_dir())
+        {
+            return Err(
+                "Escolha uma pasta de projeto existente, sem ser a pasta pessoal inteira.".into(),
+            );
+        }
+        if self.parent_id == self.id || (self.id == PRINCIPAL_ID && !self.parent_id.is_empty()) {
+            return Err("Um agente não pode ser subagente de si mesmo.".into());
         }
         if self.connection == "claude-code"
             && !matches!(self.model.as_str(), "opus" | "sonnet" | "haiku")

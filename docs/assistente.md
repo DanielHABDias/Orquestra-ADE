@@ -1,0 +1,32 @@
+# Atlas, agentes e equipe
+
+## Atlas
+
+- **Comandos diretos**, sem modelo: hora, clima, lembretes, volume, brilho, mídia, bloqueio de tela, estado do computador, memória, busca de arquivos, sites, resumo do dia e leitura da tela.
+- **Modo assistente** (Configurações, desligado de fábrica): com o Nemotron, o Atlas encadeia até 16 etapas de ferramentas (`agent_loop.rs`). A conversa recente e os resultados vão para a NVIDIA.
+- **Controle de janelas** (`pilot.rs`, `pilot.py`): lê botões e campos pela acessibilidade do Linux, clica e escreve sem mover o mouse. Uma autorização por aplicativo em cada tarefa. Enviar, apagar, comprar, Enter e similares sempre perguntam. Campos de senha são recusados.
+- **Mãos livres** (`voice.rs`, `listen.py`): escuta local, palavra “Atlas”, resposta falada e “Atlas, pare”.
+
+Pedem confirmação: tela, arquivos, texto copiado, memórias e qualquer ação depois de conteúdo vindo da internet. Texto com possível credencial não volta ao modelo.
+
+## Agentes
+
+- Cada agente tem um `AGENTS.md`, editável no perfil, importável de um `CLAUDE.md` e copiado em `agents/<id>/AGENTS.md` na pasta de dados.
+- **Skills**: importe um `SKILL.md` ou procure os do Claude Code e do Codex no computador. São texto. Não executam nada nem dão permissões.
+- **Subagentes** (`team.rs`): um líder divide o pedido em até seis tarefas por etapas, roda cada etapa em paralelo, repassa as entregas à próxima e consolida. Podem ser salvos ou temporários, com um só nível. O painel Equipe mostra tarefa, estado e entrega.
+- **Delegação**: “Peça à Lina: …” ou `@Lina …` na conversa do Atlas.
+- **Codex com pasta de trabalho**: lê, altera e executa somente no isolamento `workspace-write` daquela pasta.
+- **Rotinas**: rodam no horário com o aplicativo aberto. Atraso maior que uma hora espera a próxima vez.
+- **Fluxos**: ver [fluxos.md](fluxos.md).
+
+## Origem
+
+`assistant.rs`, `agent_loop.rs`, `pilot.*` e `voice.rs` adaptam para Rust e Linux comportamentos do OpenUltron, revisão `655b514d`, Apache-2.0 (`assistant_tools.py`, `pc_control.py`, `pilot_mode.py`, `ultron_brain.py`, `ultron_desktop.py`). Licença e NOTICE em [licenses](licenses/). Agentes e equipes seguem o comportamento do OpenBot com implementação própria, sem código ou arte dele.
+
+## Teste
+
+```bash
+python3 scripts/smoke-assistente.py --calculator
+```
+
+Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. Sem `--calculator`, cobre equipe, skills, rotinas e telas.
