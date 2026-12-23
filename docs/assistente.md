@@ -13,6 +13,9 @@
 - **Fila**: dá para enviar enquanto ele trabalha. Os pedidos ficam visíveis, editáveis e guardados. Parar ou falhar pausa a fila.
 - **Ctrl+Alt+A** traz o Atlas de qualquer programa (`summon.rs`, X11). Avisos do sistema aparecem quando a janela não está em foco. Os dois se desligam nos Ajustes.
 - **Busca e exportação**: a busca procura nas mensagens de todas as conversas, e o menu do agente exporta em Markdown para `Documentos/Orquestra ADE`.
+- **Anexos**: até 40 mil caracteres para Claude e NVIDIA, 5 mil no modelo local. O que passar disso é avisado. A pergunta seguinte ainda encontra o último anexo. No modo assistente, o modelo vê a própria foto (`look_attachment`), reduzida a 1568 px. Como um arquivo pode vir de qualquer pessoa, ações depois dele pedem confirmação.
+- **Conversa longa**: o modelo recebe o fim da conversa e procura o resto com `search_conversation`, que segue a mesma regra de privacidade do histórico. A tela desenha as últimas 60 mensagens e carrega as anteriores ao subir.
+- **Pedido em andamento**: se o aplicativo fechar no meio, o pedido volta na fila pausada. Pedidos com anexo não voltam.
 - **Segredos** (`guard.rs`): chaves, senhas escritas como “senha: x”, códigos de verificação e cartões viram `[oculto]` no histórico e nos resultados enviados ao modelo. Não cobre imagens da tela nem formatos desconhecidos.
 
 ## Chamada
@@ -57,4 +60,4 @@ Fora da chamada, pedem confirmação: tela, arquivos, texto copiado, memórias e
 python3 scripts/smoke-assistente.py --call
 ```
 
-Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. `--call` faz uma chamada com fala sintética e `--call --live` usa a assinatura Claude real. `--call --owner` testa a voz do dono e a voz natural. `--work` cobre fila, agendamento, busca, exportação, ajuste de perfil e atalho. `--calculator` opera a Calculadora. Sem opções, cobre equipe, grupo, skills, rotinas, rolagem e telas. Com `--claude`, usa o CLI instalado contra uma API simulada e testa ferramentas, isolamento da pasta e fluxo em paralelo. `scripts/smoke-controle.py --tabs` testa mouse, anel e abas direto no `pilot.py`, somente em tela virtual.
+Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. `--call` faz uma chamada com fala sintética e `--call --live` usa a assinatura Claude real. `--call --owner` testa a voz do dono e a voz natural. `--work` cobre fila, agendamento, busca, exportação, ajuste de perfil e atalho. `--files` cobre anexos, foto, mensagens antigas, conversa longa e fechamento no meio, e com `--live` usa o Claude real. `--calculator` opera a Calculadora. Sem opções, cobre equipe, grupo, skills, rotinas, rolagem e telas. Com `--claude`, usa o CLI instalado contra uma API simulada e testa ferramentas, isolamento da pasta e fluxo em paralelo. `scripts/smoke-controle.py --tabs` testa mouse, anel e abas direto no `pilot.py`, somente em tela virtual.

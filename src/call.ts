@@ -71,6 +71,8 @@ export const toolNames: Record<string, [string, string]> = {
   click_point: ["Clicar por imagem", "pointer"],
   scroll: ["Rolar a janela", "pointer"],
   navigate: ["Mover a página", "pointer"],
+  look_attachment: ["Olhar a imagem anexada", "screen"],
+  search_conversation: ["Procurar na conversa", "search"],
   switch_tab: ["Ir para uma aba", "pointer"],
   create_routine: ["Agendar uma tarefa", "clock"],
   list_routines: ["Consultar rotinas", "clock"],

@@ -45,9 +45,24 @@ fn index_in_background(store: MemoryStore) {
         let _ = embedding::index(store).await;
     });
 }
+/// Providers read the attachment inside the message. What does not fit is said, never cut in silence.
+fn with_attachment(request: &mut RunRequest, room: usize) {
+    let Some(text) = &request.attachment else {
+        return;
+    };
+    let total = text.chars().count();
+    let part: String = text.chars().take(room).collect();
+    request
+        .prompt
+        .push_str(&format!("\n\nConteúdo do anexo:\n{part}"));
+    if total > room {
+        request.prompt.push_str(&format!("\n[O anexo tem {total} caracteres e só os primeiros {room} estão aqui. Avise o usuário.]"));
+    }
+}
+
 #[tauri::command]
 async fn start_run(
-    request: RunRequest,
+    mut request: RunRequest,
     on_event: Channel<RunEvent>,
     manager: State<'_, RunManager>,
     memory: State<'_, MemoryStore>,
@@ -64,11 +79,21 @@ async fn start_run(
     if !["mock", "local"].contains(&request.engine.as_str()) {
         return Err("Selecione execução local ou demonstração.".into());
     }
+    if request.image.as_ref().is_some_and(|i| {
+        i.len() > 3_000_000 || !i.starts_with("data:image/jpeg;base64,")
+    }) || request
+        .attachment
+        .as_ref()
+        .is_some_and(|a| a.chars().count() > 60_000)
+    {
+        return Err("Anexo grande demais.".into());
+    }
+    let travels = request.engine == "local" && remote::configured(&profile);
     let assisted = (profile.connection == "nim" && assistant::enabled(&store))
         || claude_code::assists(&store, &profile);
     let group = if profile.id == profile::PRINCIPAL_ID
         && request.engine == "local"
-        && request.attachment.is_none()
+        && (request.attachment.is_none() || travels)
     {
         team::group(&request.prompt, &store.profiles()?)
     } else {
@@ -103,11 +128,13 @@ async fn start_run(
     }
     if group.is_some()
         || (request.engine == "local"
-            && request.attachment.is_none()
+            && (request.attachment.is_none() || travels)
+            && request.image.is_none()
             && (profile.connection == "local" || remote::configured(&profile))
             && team::leads(&store, &profile))
     {
         let cancellation = manager.register(&request)?;
+        with_attachment(&mut request, 6_000);
         let manager = manager.inner().clone();
         let gateway = gateway.inner().clone();
         tauri::async_runtime::spawn(team::produce(
@@ -123,10 +150,8 @@ async fn start_run(
         return Ok(());
     }
     if request.engine == "local" && remote::configured(&profile) {
-        if request.attachment.is_some() {
-            return Err("Anexos permanecem disponíveis apenas para agentes locais.".into());
-        }
         let cancellation = manager.register(&request)?;
+        with_attachment(&mut request, 40_000);
         let manager = manager.inner().clone();
         let remote_gateway = gateway.inner().clone();
         tauri::async_runtime::spawn(async move {

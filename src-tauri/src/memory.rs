@@ -336,6 +336,32 @@ impl MemoryStore {
             .map_err(db_error)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
     }
+    /// Messages of this agent's conversation about a subject, the closest first.
+    pub fn related(&self, query: &str) -> Result<Vec<SavedMessage>, String> {
+        let terms: Vec<String> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| s.chars().count() > 2)
+            .take(12)
+            .map(|s| format!("\"{}\"*", s.to_lowercase()))
+            .collect();
+        if terms.is_empty() {
+            return Ok(vec![]);
+        }
+        let connection = self.connect()?;
+        let mut statement = connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools FROM message_search s JOIN messages m ON m.rowid=s.rowid JOIN conversations c ON c.id=m.session_id WHERE message_search MATCH ? AND c.agent_id=? ORDER BY bm25(message_search) LIMIT 20").map_err(db_error)?;
+        let rows = statement
+            .query_map(params![terms.join(" OR "), &self.agent_id], |r| {
+                Ok(SavedMessage {
+                    id: r.get(0)?,
+                    role: r.get(1)?,
+                    text: r.get(2)?,
+                    status: r.get(3)?,
+                    tools: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                })
+            })
+            .map_err(db_error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    }
     /// Requests waiting for this agent. They outlive the app and never start by themselves.
     pub fn queue(&self) -> Vec<Waiting> {
         self.setting(&format!("queue:{}", self.agent_id))

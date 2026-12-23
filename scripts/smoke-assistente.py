@@ -144,6 +144,17 @@ class Nvidia(BaseHTTPRequestHandler):
             time.sleep(1.5)
             if not done:
                 return self.tools(('system_status', {}))
+        everything = json.dumps(messages, ensure_ascii=False)
+        if 'documento' in first:
+            return {'delta': {'content': 'Fim do anexo: ' + ('girassol' if 'girassol' in everything else 'não veio')}}
+        if 'foto' in str(first) or 'image_url' in everything:
+            if not done and 'image_url' not in everything:
+                return self.tools(('look_attachment', {}))
+            return {'delta': {'content': 'Vi a foto: vermelho' if 'data:image/jpeg' in everything else 'Sem foto'}}
+        if 'cofre azul' in first and not done:
+            return self.tools(('search_conversation', {'query': 'cofre azul'}))
+        if 'cofre azul' in first:
+            return {'delta': {'content': 'Achei: ' + messages[-1]['content'][:200]}}
         if 'pergunte' in first and not done:
             return self.tools(('create_routine', {'title': 'Contrato', 'task': 'Pergunte se o contrato foi enviado', 'when': 'na sexta às 15h', 'repeat': 'once'}))
         return {'delta': {'content': 'Feito: ' + first[:60]}}
@@ -382,6 +393,59 @@ def daily_work(js, command, click, has, fill, wait, check, shot, send, settled, 
     other.terminate()
 
 
+def long_talk(js, command, click, has, wait, check, shot, send, settled, last, restart, live):
+    """Attachments, photos, old messages, long conversations and closing the app midway."""
+    command('set_setting', {'key': 'assistant_mode', 'value': '1'})
+    turn = lambda i, asked, said: command('append_turn', {'agentId': 'sol', 'messages': [
+        {'id': f'u{i}', 'role': 'user', 'text': asked, 'status': 'completed', 'tools': []},
+        {'id': f'a{i}', 'role': 'assistant', 'text': said, 'status': 'completed', 'tools': []}]})
+    turn(0, 'Anote: o cofre azul fica atrás da estante', 'Combinado.')
+    for i in range(1, 150):
+        turn(i, f'Pergunta número {i}', f'Resposta número {i}. ' + 'Texto de enchimento. ' * 12)
+    restart()
+    if live:
+        js("const e=document.querySelector('.agent-model');e.value='claude-code:sonnet';e.dispatchEvent(new Event('change',{bubbles:true}))")
+        wait(lambda: command('list_profiles')[0]['connection'] == 'claude-code', 'Atlas on Claude')
+    shown = lambda: js("return document.querySelectorAll('.message').length")
+    wait(lambda: shown(), 'messages')
+    check(shown() == 60 and 'número 149' in js("return [...document.querySelectorAll('.message')].at(-1).textContent"), 'A long conversation opens at the end and draws only the latest messages')
+    js("document.querySelector('.thread').scrollTop=0")
+    wait(lambda: shown() == 120, 'earlier messages')
+    check(js("return document.querySelector('.thread').scrollTop") > 500, 'Going up brings earlier messages without losing the place')
+    check(js("return document.documentElement.scrollHeight<=innerHeight"), 'The window itself stays still')
+    send('Onde fica o cofre azul?')
+    settled()
+    check('estante' in last()['text'] and any(a['name'] == 'search_conversation' for a in last()['tools']), 'Atlas finds what was said long ago')
+
+    def attach(make):
+        js("const give=(f)=>{const t=new DataTransfer();t.items.add(f);const i=document.querySelector('input[type=file][accept*=\".pdf\"]');i.files=t.files;i.dispatchEvent(new Event('change',{bubbles:true}))};" + make)
+        wait(lambda: has('.composer-attachment'), 'attachment')
+    attach("give(new File(['Linha comum do relatório.\\n'.repeat(700)+'A palavra final é girassol.'],'relatorio.txt'))")
+    send('Qual é a palavra final deste documento?')
+    settled()
+    check('girassol' in last()['text'].lower(), 'A long attachment arrives whole')
+    attach("give(new File(['Reunião na terça. Responsável: girassol.'],'nota.txt'))")
+    send('Guarde este documento para a próxima pergunta. Responda só ok.')
+    settled()
+    send('Quem é o responsável, segundo o documento?')
+    settled()
+    check('girassol' in last()['text'].lower(), 'The next question still finds the attachment')
+    attach("const c=document.createElement('canvas');c.width=c.height=400;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,400,400);g.fillStyle='#e00000';g.beginPath();g.arc(200,200,140,0,7);g.fill();c.toBlob(b=>give(new File([b],'foto.png')))")
+    shot('70-foto')
+    send('Que cor tem a forma nesta foto?')
+    settled()
+    check('vermelh' in last()['text'].lower() and any(a['name'] == 'look_attachment' for a in last()['tools']), 'A photo without words is really seen')
+    shot('71-foto-vista')
+    if live:
+        return
+    send('Demore com o pedido interrompido')
+    wait(lambda: has('.stop-button'), 'working')
+    time.sleep(.5)
+    restart()
+    wait(lambda: has('.resume-queue'), 'kept request')
+    check('Demore com o pedido interrompido' in js("return document.querySelector('.queue').textContent"), 'Closing the app midway keeps the request, waiting for the person')
+
+
 def owner_call(mic, spoken, js, click, has, wait, check, shot):
     raw = spoken.parent / 'bin/voz.raw'
     size = lambda: raw.stat().st_size if raw.is_file() else 0
@@ -461,6 +525,7 @@ def main():
     p.add_argument('--claude', action='store_true', help='Drive the installed Claude Code CLI against a local stand-in for its API.')
     p.add_argument('--call', action='store_true', help='Hold a whole voice call with synthetic speech and a silent stand-in for spd-say.')
     p.add_argument('--work', action='store_true', help='Queue, follow-ups, search, export, editing by description and the global shortcut.')
+    p.add_argument('--files', action='store_true', help='Attachments, photos, old messages and long conversations. With --live, on the real Claude.')
     p.add_argument('--live', action='store_true', help='With --call, let the real Claude subscription operate the programs.')
     p.add_argument('--owner', action='store_true', help='With --call, teach the owner voice and use the natural voice.')
     args = p.parse_args()
@@ -513,7 +578,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='assistente-', dir=args.output) as temp, (args.output / 'driver.log').open('w') as log:
         env = {**os.environ, 'ORQUESTRA_DATA_DIR': temp + '/data'}
         fake = ThreadingHTTPServer(('127.0.0.1', 0), Nvidia)
-        fake.calls, fake.call, fake.work = [], args.call, args.work
+        fake.calls, fake.call, fake.work = [], args.call, args.work or args.files
         env.pop('NVIDIA_API_KEY', None)
         env['ORQUESTRA_NIM_TEST_PORT'] = str(fake.server_port)
         Thread(target=fake.serve_forever, daemon=True).start()
@@ -648,12 +713,15 @@ with open({str(tools / 'voz.raw')!r}, 'ab', buffering=0) as f:
                 check(out == '## Dev\nResposta do Claude.\n\n## Rita\nResposta do Claude.', 'Parallel agents deliver together to the next step')
                 shot('23-fluxo-entregue')
                 return
-            if args.live:
+            if args.live and not args.files:
                 live_call(js, command, click, has, wait, check, send, last, args.output)
                 return
             wait(lambda: js("return [...document.querySelector('.agent-model').options].some(o=>o.value.startsWith('nim:'))"), 'NVIDIA option')
             fill('.agent-model', 'nim:' + MODEL)
             wait(lambda: command('list_profiles')[0]['connection'] == 'nim', 'Atlas on NVIDIA')
+            if args.files:
+                long_talk(js, command, click, has, wait, check, shot, send, settled, last, restart, args.live)
+                return
             if args.work:
                 daily_work(js, command, click, has, fill, wait, check, shot, send, settled, last, Path(temp), restart)
                 return

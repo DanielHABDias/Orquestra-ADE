@@ -5,7 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flowRequest } from "./graph";
 import { chatKey, useChat } from "./chat";
 import { checkConnections, choiceKey, cliReady, cliSigningIn, cliStatus, signInClaude, remoteConnections, useModelChoices } from "./connections";
-import { connectionNames, PRINCIPAL_ID, teamOf, worksInFolder, type AgentProfile, type AppSettings, type Found, type Waiting } from "./domain";
+import { connectionNames, PRINCIPAL_ID, teamOf, worksInFolder, type AgentProfile, type AppSettings, type Attachment, type Found, type Waiting } from "./domain";
 import Agents from "./Agents.vue";
 import Avatar from "./Avatar.vue";
 import { phaseLabels } from "./call";
@@ -75,6 +75,8 @@ async function openFound(hit: Found) {
   if (selectedId.value !== hit.agentId) return;
   callOpen.value = false;
   follow.value = false;
+  const at = messages.value.findIndex((m) => m.id === hit.id);
+  if (at >= 0 && at < first.value) first.value = Math.max(0, at - 10);
   await nextTick();
   const message = document.getElementById("m-" + hit.id);
   if (!message) return;
@@ -85,7 +87,8 @@ async function openFound(hit: Found) {
 async function exportChat(agent: AgentProfile) {
   openMenu.value = undefined;
   try {
-    toast("Conversa exportada", await invoke<string>("export_conversation", { agentId: agent.id }));
+    const path = await invoke<string>("export_conversation", { agentId: agent.id });
+    toast("Conversa exportada", path.replace(/^\/home\/[^/]+\//, "~/"));
   } catch (cause) {
     toast("Não exportei", String(cause));
   }
@@ -161,7 +164,7 @@ const thread = ref<HTMLElement>();
 const messageList = ref<HTMLElement>();
 const follow = ref(true);
 const attachmentPicker = ref<HTMLInputElement>();
-const attachment = ref<{ name: string; text: string }>();
+const attachment = ref<Attachment & { note?: string }>();
 const mediaState = ref<"idle" | "reading" | "starting" | "recording" | "transcribing">("idle");
 const mediaError = ref("");
 let captureTimer: ReturnType<typeof setTimeout> | undefined;
@@ -241,6 +244,20 @@ function suggest(text: string) {
   draft.value = text;
   void submit();
 }
+/** Models that see get the photo itself, not only the text found in it. */
+const seesImages = computed(() => settings.value.assistantMode && !current.value?.workspace && ["nim", "claude-code"].includes(current.value?.connection ?? ""));
+async function shrink(file: File) {
+  const picture = await createImageBitmap(file);
+  const scale = Math.min(1, 1568 / Math.max(picture.width, picture.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(picture.width * scale));
+  canvas.height = Math.max(1, Math.round(picture.height * scale));
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
 async function attachFile(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -254,8 +271,18 @@ async function attachFile(event: Event) {
   mediaState.value = "reading";
   try {
     const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-    const text = await invoke<string>("extract_attachment", { name: file.name, bytes });
-    attachment.value = { name: file.name, text };
+    const image = seesImages.value && /\.(png|jpe?g)$/i.test(file.name) ? await shrink(file) : undefined;
+    const text = await invoke<string>("extract_attachment", { name: file.name, bytes }).catch((cause) => {
+      // A photo without words is still a photo.
+      if (image) return "";
+      throw cause;
+    });
+    const room = current.value?.connection === "local" ? 5000 : 40_000;
+    const count = (n: number) => n.toLocaleString("pt-BR");
+    attachment.value = {
+      name: file.name, image, text: room === 5000 ? text.slice(0, room) : text,
+      note: text.length > room ? `Só os primeiros ${count(room)} caracteres serão lidos.` : undefined,
+    };
   } catch (cause) {
     mediaError.value = String(cause);
   } finally {
@@ -337,8 +364,25 @@ function keydown(e: KeyboardEvent) {
     else if (canSend.value) void submit();
   }
 }
+/** Long conversations draw only the end. The rest comes when the person goes up. */
+const PAGE = 60;
+const first = ref(0);
+const visible = computed(() => messages.value.slice(first.value));
+watch([selectedId, () => threads[selectedId.value]?.loaded], () => (first.value = Math.max(0, messages.value.length - PAGE)), { immediate: true, flush: "sync" });
+let growing = false;
+async function showEarlier() {
+  const e = thread.value;
+  if (!e || growing) return;
+  growing = true;
+  const below = e.scrollHeight - e.scrollTop;
+  first.value = Math.max(0, first.value - PAGE);
+  await nextTick();
+  e.scrollTop = e.scrollHeight - below;
+  growing = false;
+}
 function onScroll() {
   const e = thread.value;
+  if (e && e.scrollTop < 80 && first.value) void showEarlier();
   if (e) follow.value = e.scrollHeight - e.scrollTop - e.clientHeight < 90;
 }
 watch(
@@ -407,10 +451,10 @@ async function backToCall() {
 }
 const toasts = ref<{ id: number; title: string; text: string }[]>([]);
 let toastId = 0;
-function toast(title: string, text: string) {
+function toast(title: string, text: string, stays = false) {
   const id = ++toastId;
   toasts.value.push({ id, title, text });
-  setTimeout(() => (toasts.value = toasts.value.filter((t) => t.id !== id)), 12000);
+  if (!stays) setTimeout(() => (toasts.value = toasts.value.filter((t) => t.id !== id)), 12000);
 }
 finished.add((id, message) => {
   if (id === PRINCIPAL_ID && message.status === "completed" && settings.value.speak && !inCall.value) {
@@ -447,7 +491,7 @@ onMounted(async () => {
         if (inCall.value) void backToCall();
         else void chooseAgent(PRINCIPAL_ID).then(() => nextTick()).then(() => composer.value?.focus());
       } else if (payload.kind === "reminder") {
-        toast("Lembrete", payload.text);
+        toast("Lembrete", payload.text, true);
         if (settings.value.speak || inCall.value) say("Lembrete. " + payload.text, true);
       } else {
         const agent = profiles.value.find((p) => p.id === payload.agentId);
@@ -545,7 +589,8 @@ onUnmounted(() => unlisten.forEach((off) => off()));
               <div v-if="suggestions.length" class="suggestions"><button v-for="s in suggestions" :key="s" :disabled="!desktop" @click="suggest(s)">{{ s }}</button></div>
             </div>
             <div v-else ref="messageList" class="messages" role="log" aria-label="Mensagens">
-              <article v-for="message in messages" :id="'m-' + message.id" :key="message.id" class="message" :class="message.role">
+              <button v-if="first" type="button" class="quiet-button earlier" @click="showEarlier">Mostrar mensagens anteriores</button>
+              <article v-for="message in visible" :id="'m-' + message.id" :key="message.id" class="message" :class="message.role">
                 <template v-if="message.role === 'assistant'">
                   <Avatar class="message-avatar" :avatar="current?.avatar ?? 'ceramic'" aria-hidden="true" />
                   <div class="message-body">
@@ -554,7 +599,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
                       <Icon name="users" /> {{ teamSummary(message.tools) }} <span>Ver equipe</span>
                     </button>
                     <Markdown v-if="message.text" class="message-text bubble" :text="message.text" @open="openLink" />
-                    <span v-if="message.status === 'streaming'" class="typing" role="status"><i></i><i></i><i></i><span class="sr-only">{{ stopping ? "Parando" : "Respondendo" }}</span></span>
+                    <span v-if="message.status === 'streaming' && !message.tools?.some((a) => a.status === 'pending')" class="typing" role="status"><i></i><i></i><i></i><span class="sr-only">{{ stopping ? "Parando" : "Respondendo" }}</span></span>
                     <p v-if="message.status === 'cancelled'" class="message-note">Resposta interrompida. Podemos continuar daqui.</p>
                     <p v-if="message.status === 'failed'" class="message-note failure">A resposta não foi concluída.</p>
                   </div>
@@ -597,7 +642,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
               </div>
               <div v-else-if="mediaState === 'transcribing'" class="voice-row" role="status"><span class="voice-spinner"></span>Transcrevendo no computador…</div>
               <div v-show="mediaState !== 'recording' && mediaState !== 'transcribing'" class="composer-body">
-                <div v-if="attachment" class="composer-attachment"><Icon name="paperclip" /> {{ attachment.name }}
+                <div v-if="attachment" class="composer-attachment"><Icon name="paperclip" /> {{ attachment.name }} <small v-if="attachment.note">{{ attachment.note }}</small>
                   <button type="button" class="icon-button" aria-label="Remover anexo" @click="attachment = undefined"><Icon name="close" /></button>
                 </div>
                 <label for="message" class="sr-only">Mensagem para {{ current?.name }}</label>
@@ -629,6 +674,6 @@ onUnmounted(() => unlisten.forEach((off) => off()));
 
     <button v-if="inCall && !(conversationOpen && callStage)" class="call-chip" :class="callPhase" @click="backToCall"><i></i>Em chamada · {{ phaseLabels[callPhase] }}</button>
     <Dialogs ref="dialogs" @edit="editProfile(current)" />
-    <div class="toasts" role="status"><div v-for="t in toasts" :key="t.id" class="toast"><Icon name="clock" /><span><strong>{{ t.title }}</strong>{{ t.text }}</span><button class="icon-button" aria-label="Fechar aviso" @click="toasts = toasts.filter((x) => x.id !== t.id)"><Icon name="close" /></button></div></div>
+    <div class="toasts" :class="{ low: !conversationOpen }" role="status"><div v-for="t in toasts" :key="t.id" class="toast"><Icon name="clock" /><span><strong>{{ t.title }}</strong>{{ t.text }}</span><button class="icon-button" aria-label="Fechar aviso" @click="toasts = toasts.filter((x) => x.id !== t.id)"><Icon name="close" /></button></div></div>
   </div>
 </template>

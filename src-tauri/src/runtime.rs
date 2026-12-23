@@ -15,6 +15,9 @@ pub struct RunRequest {
     pub prompt: String,
     #[serde(default)]
     pub attachment: Option<String>,
+    /// The attached photo itself, for models that see.
+    #[serde(default)]
+    pub image: Option<String>,
     #[serde(default)]
     pub engine: String,
     #[serde(default = "default_agent")]
@@ -198,6 +201,7 @@ mod tests {
             message_id: "message-1".into(),
             prompt: "Olá 🌞".into(),
             attachment: None,
+            image: None,
             engine: "mock".into(),
             agent_id: "sol".into(),
         }

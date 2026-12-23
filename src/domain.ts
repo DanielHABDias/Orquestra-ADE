@@ -109,8 +109,15 @@ export interface RunRequest {
   messageId: string;
   prompt: string;
   attachment?: string;
+  image?: string;
   engine?: "mock" | "local";
   agentId?: string;
+}
+export interface Attachment {
+  name: string;
+  text: string;
+  /** The photo itself, for models that see. */
+  image?: string;
 }
 export interface Activity {
   callId: string;

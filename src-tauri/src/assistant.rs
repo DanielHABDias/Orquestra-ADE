@@ -17,7 +17,8 @@ pub const GOOGLE: &str = "claude_google";
 
 pub const APPS: &str = "track_apps";
 
-const TOOLS: [&str; 35] = [
+const TOOLS: [&str; 36] = [
+    "search_conversation",
     "switch_tab",
     "create_routine",
     "list_routines",
@@ -676,6 +677,11 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             "recall_memory",
             "Consulta as lembranças guardadas pelo usuário.",
             object(json!({"query":text("Assunto")}), json!(["query"])),
+        ),
+        (
+            "search_conversation",
+            "Procura nas mensagens antigas desta conversa. Use antes de recall_memory quando o usuário perguntar algo que já disse aqui.",
+            object(json!({"query":text("Palavras que apareceram na conversa")}), json!(["query"])),
         ),
         (
             "media_control",
@@ -1519,6 +1525,25 @@ pub async fn execute(
                     .map(|n| format!("- {}", n.content))
                     .collect::<Vec<_>>()
                     .join("\n")
+            }
+        }
+        "search_conversation" => {
+            let found: Vec<_> = store
+                .related(arg(args, "query")?)?
+                .into_iter()
+                // The same rule as the recent history: private results stay out.
+                .filter(crate::local::shareable)
+                .take(6)
+                .map(|m| {
+                    let who = if m.role == "user" { "Usuário" } else { "Você" };
+                    let text: String = m.text.chars().take(700).collect();
+                    format!("{who}: {text}")
+                })
+                .collect();
+            if found.is_empty() {
+                "Não encontrei isso na conversa.".into()
+            } else {
+                found.join("\n\n")
             }
         }
         "media_control" => media(arg(args, "action")?).await?,

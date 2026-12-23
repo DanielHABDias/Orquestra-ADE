@@ -15,6 +15,7 @@ use crate::{
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
+const PHOTO: &str = "look_attachment";
 const ROUNDS: usize = 24;
 
 fn catalog(profile: &AgentProfile, team: &[AgentProfile]) -> Vec<Value> {
@@ -47,7 +48,7 @@ pub(crate) fn system(profile: &AgentProfile, store: &MemoryStore, team: &[AgentP
         assistant::now_text(store)
     );
     if profile.id == PRINCIPAL_ID {
-        text.push_str("\nPara agir dentro de um aplicativo: abra-o se preciso, use read_window, aja com click_element, type_text ou press_keys e leia de novo para conferir. Se os controles não aparecerem, use look_window e click_point. Reaproveite janelas já abertas. Para um site que já pode estar aberto, tente switch_tab antes de open_website. Nunca escreva senhas, cartões ou documentos. Para tarefas que se repetem ou um retorno em data marcada, como “amanhã me pergunte se enviei”, use create_routine. Para um simples aviso, set_reminder. Para perguntas sobre a tela inteira, use read_screen.");
+        text.push_str("\nPara agir dentro de um aplicativo: abra-o se preciso, use read_window, aja com click_element, type_text ou press_keys e leia de novo para conferir. Se os controles não aparecerem, use look_window e click_point. Reaproveite janelas já abertas. Para um site que já pode estar aberto, tente switch_tab antes de open_website. Nunca escreva senhas, cartões ou documentos. Para tarefas que se repetem ou um retorno em data marcada, como “amanhã me pergunte se enviei”, use create_routine. Para um simples aviso, set_reminder. Você só vê o fim da conversa: se o usuário citar algo de antes, use search_conversation. Para perguntas sobre a tela inteira, use read_screen.");
         if voice::in_call() {
             text.push_str("\n\nVocê está em uma chamada de voz. O pedido foi falado e transcrito, então pode ter palavras trocadas: entenda pelo contexto e só pergunte quando a dúvida mudar a ação. O usuário já autorizou você a ver e usar as janelas durante a chamada, e o próprio aplicativo pergunta antes de ações sensíveis: aja, sem pedir licença. “Aqui”, “isso” e “essa tela” são a janela da frente. Sua resposta será ouvida: use uma ou duas frases curtas, sem Markdown, listas, links ou código. Em tarefas com várias etapas, diga antes, em poucas palavras, o que vai fazer.");
         }
@@ -142,7 +143,7 @@ fn question(
         )
     {
         return Some(
-            "Esta ação vem depois de conteúdo da internet. Confira se é o que você pediu.".into(),
+            "Esta ação vem depois de conteúdo de fora, da internet ou de um anexo. Confira se é o que você pediu.".into(),
         );
     }
     None
@@ -226,11 +227,18 @@ impl<'a> Desk<'a> {
             profile,
             store,
             gateway,
-            definitions: catalog(profile, &team),
+            definitions: {
+                let mut list = catalog(profile, &team);
+                if request.image.is_some() {
+                    list.push(json!({"type":"function","function":{"name":PHOTO,"description":"Mostra a imagem que o usuário anexou a este pedido. Use antes de responder sobre ela.","parameters":{"type":"object","properties":{}}}}));
+                }
+                list
+            },
             team,
             turn: Turn {
                 pilot: None,
-                tainted: false,
+                // A file may come from anyone, so what it says gets the same care as a web page.
+                tainted: request.attachment.is_some(),
                 seen: Vec::new(),
                 private_ok: false,
                 live: profile.id == PRINCIPAL_ID && voice::in_call(),
@@ -245,14 +253,23 @@ impl<'a> Desk<'a> {
     /// Recent turns that may leave this computer.
     pub fn history(&self) -> Result<Vec<(String, String)>, String> {
         let history = self.store.scoped(&self.request.agent_id)?.thread()?;
+        // Only the latest attachment comes back, so a follow-up question still finds it.
+        let file = history
+            .iter()
+            .rev()
+            .find_map(|m| Some((m.id.clone(), attached(m)?)));
         let mut recent: Vec<_> = history
             .iter()
             .rev()
             .filter(|m| shareable(m) || (self.turn.live && continues(m)))
             .take(24)
-            .scan(14_000usize, |left, m| {
+            .scan(20_000usize, |left, m| {
                 let text: String = m.text.chars().take(1500).collect();
-                let text = crate::guard::redact(&(text + &did(m)));
+                let extra = match &file {
+                    Some((id, text)) if *id == m.id => text.clone(),
+                    _ => did(m),
+                };
+                let text = crate::guard::redact(&(text + &extra));
                 *left = left.checked_sub(text.len())?;
                 Some((m.role.clone(), text))
             })
@@ -286,6 +303,26 @@ impl<'a> Desk<'a> {
         {
             return Ok(Reply::text("Ferramenta indisponível.".into()));
         }
+        if name == PHOTO {
+            let mut activity = Activity {
+                call_id: uuid::Uuid::new_v4().to_string(),
+                name: name.into(),
+                args: json!({}),
+                status: "running".into(),
+                output: String::new(),
+                screenshot: None,
+            };
+            emitter.send(EventKind::ToolRequest {
+                activity: activity.clone(),
+                requires_approval: false,
+            })?;
+            activity.status = "done".into();
+            emitter.send(EventKind::ToolResult { activity })?;
+            return Ok(Reply {
+                text: "Imagem anexada pelo usuário.".into(),
+                image: self.request.image.clone(),
+            });
+        }
         let mut args = args;
         let mut image = None;
         for key in ["path"] {
@@ -318,6 +355,14 @@ impl<'a> Desk<'a> {
             &self.evidence,
             self.to,
         );
+        // With no memory about it, there is nothing to reveal and nothing to ask.
+        let empty = name == "recall_memory"
+            && args["query"]
+                .as_str()
+                .is_some_and(|q| self.store.recall(q).is_ok_and(|n| n.is_empty()));
+        if empty && !self.turn.tainted {
+            reason = None;
+        }
         if pilot::handles(name) {
             if self.turn.pilot.is_none() {
                 self.turn.pilot = Some(Pilot::start()?);
@@ -437,7 +482,7 @@ impl<'a> Desk<'a> {
             )
             .await
         };
-        if assistant::private(name) {
+        if assistant::private(name) && !empty {
             self.turn.private_ok = true;
         }
         let text = match outcome {
@@ -546,12 +591,22 @@ pub async fn run<F: FnMut(RunEvent) -> Result<(), ()>>(
     Ok("Parei depois de várias etapas. Diga “continue” para eu seguir daqui.".into())
 }
 
+/// What the user attached to this message, kept with it.
+fn attached(m: &crate::memory::SavedMessage) -> Option<String> {
+    let text = &m.tools.iter().find(|a| a.name == "attachment")?.output;
+    if text.is_empty() || crate::delegate::sensitive(text) {
+        return None;
+    }
+    let text: String = text.chars().take(6000).collect();
+    Some(format!("\n[Anexo desta mensagem: {text}]"))
+}
+
 /// What was done besides talking, so "continue" picks up where it stopped.
 fn did(m: &crate::memory::SavedMessage) -> String {
     let steps: Vec<_> = m
         .tools
         .iter()
-        .filter(|a| a.name != "subagent")
+        .filter(|a| !matches!(a.name.as_str(), "subagent" | "attachment" | PHOTO))
         .rev()
         .take(12)
         .map(|a| {
@@ -665,6 +720,14 @@ mod tests {
             did(&message),
             "\n[Ações desta resposta: open_app Calculadora (feito); click_element 7 (não concluído)]"
         );
+    }
+    #[test]
+    fn attachment_stays_with_its_message() {
+        let m: crate::memory::SavedMessage = serde_json::from_value(json!({"id":"1","role":"user","text":"Resuma","status":"completed","tools":[
+            {"callId":"1","name":"attachment","args":{"name":"nota.txt"},"status":"done","output":"Reunião na terça"}]}))
+        .unwrap();
+        assert!(attached(&m).unwrap().contains("Reunião na terça"));
+        assert_eq!(did(&m), "");
     }
     #[test]
     fn keeps_only_latest_window() {

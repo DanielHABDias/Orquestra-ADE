@@ -81,14 +81,14 @@ fn process_text(mut command: Command, input: File, error: &str) -> Result<String
     output.seek(SeekFrom::Start(0)).map_err(|_| error)?;
     let mut bytes = Vec::new();
     output
-        .take(20_000)
+        .take(240_000)
         .read_to_end(&mut bytes)
         .map_err(|_| error)?;
     bounded_text(&String::from_utf8_lossy(&bytes))
 }
 
 fn bounded_text(text: &str) -> Result<String, String> {
-    let result: String = text.trim().chars().take(5000).collect();
+    let result: String = text.trim().chars().take(60_000).collect();
     if result.is_empty() {
         return Err("Nenhum texto foi encontrado.".into());
     }

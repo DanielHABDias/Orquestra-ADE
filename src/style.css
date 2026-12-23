@@ -540,6 +540,9 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent);
 .message.found { border-radius: 20px; outline: 2px solid var(--accent); outline-offset: 8px; }
 .adjust { margin-bottom: 18px; }
 .toasts { position: fixed; bottom: 150px; right: 20px; z-index: 20; display: grid; gap: 10px; }
+.toasts.low { bottom: 24px; }
+.earlier { justify-self: center; }
+.composer-attachment small { color: var(--warn); }
 .toast { display: flex; align-items: flex-start; gap: 11px; width: 330px; padding: 13px 12px 13px 15px; border: 0; border-radius: 20px; background: var(--glass); backdrop-filter: saturate(1.8) blur(24px); box-shadow: 0 0 0 0.5px #0002, 0 12px 40px #0003; }
 .toast > svg { width: 18px; color: var(--accent); flex-shrink: 0; margin-top: 1px; }
 .toast span { flex: 1; display: grid; overflow-wrap: anywhere; }

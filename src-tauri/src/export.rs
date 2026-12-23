@@ -141,7 +141,7 @@ fn write_conversation(store: &MemoryStore) -> Result<String, String> {
     for m in thread {
         let who = if m.role == "user" { "Você" } else { &name };
         text.push_str(&format!("\n## {who}\n\n{}\n", m.text.trim()));
-        for a in m.tools {
+        for a in m.tools.iter().filter(|a| a.name != "attachment") {
             text.push_str(&format!("\n- {} ({})", a.name, a.status));
         }
         text.push('\n');

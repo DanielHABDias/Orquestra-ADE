@@ -71,6 +71,7 @@ pub async fn workflow_step(
         engine: "local".into(),
         prompt: task.clone(),
         attachment: None,
+        image: None,
     };
     let mut cancel = manager.register(&request)?;
     let mode = if review {

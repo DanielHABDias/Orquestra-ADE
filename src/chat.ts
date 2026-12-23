@@ -5,6 +5,7 @@ import {
   PRINCIPAL_ID,
   type ActiveRun,
   type AgentProfile,
+  type Attachment,
   type EmbeddingStatus,
   type MemoryNote,
   type Message,
@@ -25,6 +26,8 @@ interface Thread {
   queue: Waiting[];
   /** Waits for the person: after a stop, a failure or a restart. */
   paused: boolean;
+  /** The request being answered. Closing the app midway keeps it. */
+  asked: Waiting | null;
 }
 export type AgentState = "waiting" | "working" | "failed" | "unread" | "idle";
 
@@ -46,6 +49,7 @@ export function useChat() {
       error: "",
       queue: [],
       paused: false,
+      asked: null,
     });
   thread(PRINCIPAL_ID);
   const open = computed(() => threads[selectedId.value]);
@@ -161,12 +165,17 @@ export function useChat() {
     } finally {
       t.saving = false;
     }
+    if (t.asked) {
+      t.asked = null;
+      keepQueue(id);
+    }
     if (answer) for (const listener of finished) listener(id, answer);
     if (answer?.status !== "completed" && t.queue.length) t.paused = true;
     advance(id);
   }
   function keepQueue(id: string) {
-    void invoke("save_queue", { agentId: id, items: thread(id).queue }).catch(() => {
+    const t = thread(id);
+    void invoke("save_queue", { agentId: id, items: [...(t.asked ? [t.asked] : []), ...t.queue].slice(0, 20) }).catch(() => {
       thread(id).error = "Não consegui guardar a fila. Ela vale só enquanto o aplicativo estiver aberto.";
     });
   }
@@ -205,7 +214,7 @@ export function useChat() {
   async function sendTo(
     id: string,
     text: string,
-    attachment?: { name: string; text: string },
+    attachment?: Attachment,
     mode: "mock" | "local" = "local",
   ) {
     const t = thread(id);
@@ -226,14 +235,13 @@ export function useChat() {
       return true;
     }
     t.error = "";
-    const inline = profiles.value.find((p) => p.id === id)?.connection === "local" ? undefined : attachment;
     const request: RunRequest = {
       runId: crypto.randomUUID(),
       sessionId: `thread-${id}`,
       messageId: crypto.randomUUID(),
-      // Remote agents have no separate attachment field, so the text goes in the message.
-      prompt: inline ? `${prompt}\n\nConteúdo do anexo ${inline.name}:\n${inline.text}`.slice(0, 8000) : prompt,
-      attachment: inline ? undefined : attachment?.text,
+      prompt,
+      attachment: attachment?.text,
+      image: attachment?.image,
       engine: mode,
       agentId: id,
     };
@@ -261,10 +269,17 @@ export function useChat() {
         role: "user",
         text: attachment ? `${prompt}\n📎 ${attachment.name}` : prompt,
         status: "completed",
-        tools: [],
+        tools: attachment
+          ? [{ callId: crypto.randomUUID(), name: "attachment", args: { name: attachment.name }, status: "done", output: attachment.text }]
+          : [],
       },
       { id: request.messageId, role: "assistant", text: "", status: "streaming", tools: [] },
     );
+    // An attachment is not kept, so its request cannot be repeated later.
+    if (mode === "local" && !attachment) {
+      t.asked = { id: crypto.randomUUID(), text: prompt };
+      keepQueue(id);
+    }
     const channel = new Channel<RunEvent>();
     channel.onmessage = (event) => {
       if (disposed || t.active?.runId !== event.runId) return;
@@ -297,7 +312,7 @@ export function useChat() {
     }
     return true;
   }
-  const send = (text: string, attachment?: { name: string; text: string }) =>
+  const send = (text: string, attachment?: Attachment) =>
     loading.value ? Promise.resolve(false) : sendTo(selectedId.value, text, attachment, engine.value);
   /** What was waiting stays there, paused. In a call, "pare" drops it too. */
   async function stop(id = selectedId.value, drop = false) {
