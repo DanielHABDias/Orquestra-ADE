@@ -15,7 +15,22 @@ pub const HISTORY: &str = "share_history";
 pub const CITY: &str = "city";
 pub const GOOGLE: &str = "claude_google";
 
-const TOOLS: [&str; 18] = [
+pub const APPS: &str = "track_apps";
+
+const TOOLS: [&str; 31] = [
+    "forget_memory",
+    "close_app",
+    "app_usage",
+    "startup_apps",
+    "set_startup_app",
+    "clean_cache",
+    "move_file",
+    "power",
+    "add_calendar_event",
+    "draft_email",
+    "look_camera",
+    "navigate",
+    "latest_news",
     "get_weather",
     "set_reminder",
     "list_reminders",
@@ -48,7 +63,21 @@ pub fn private(name: &str) -> bool {
             | "read_file"
             | "list_directory"
             | "recall_memory"
+            | "app_usage"
+            | "look_camera"
     )
+}
+/// Actions that always wait for a yes, even during a call.
+pub fn always_asks(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "close_app" => "Fechar este aplicativo. Algo não salvo pode se perder.",
+        "move_file" => "Mover este arquivo de pasta.",
+        "power" => "Suspender, reiniciar ou desligar o computador.",
+        "set_startup_app" => "Mudar o que abre junto com o computador.",
+        "clean_cache" => "Apagar as miniaturas guardadas pelo sistema. Elas são refeitas depois.",
+        "look_camera" => "Tirar uma foto com a câmera e enviar ao modelo.",
+        _ => return None,
+    })
 }
 
 pub fn enabled(store: &MemoryStore) -> bool {
@@ -320,16 +349,24 @@ pub fn route(original: &str) -> Option<(&'static str, Value)> {
             s = rest.to_owned();
         }
     }
-    let s = s
-        .strip_suffix(", por favor")
-        .or_else(|| s.strip_suffix(" por favor"))
-        .unwrap_or(&s)
-        .to_owned();
+    // How much of the original was cut at the start, to recover its capitals later.
+    let skip = text
+        .chars()
+        .count()
+        .saturating_sub(s.chars().count());
+    for suffix in [", por favor", " por favor", " pra mim", " para mim", " aí"] {
+        if let Some(rest) = s.strip_suffix(suffix) {
+            s = rest.to_owned();
+        }
+    }
     let s = s.as_str();
     let tail = |n: usize| {
-        let skip = text.chars().count() - s.chars().count().min(text.chars().count());
-        text.chars().skip(skip + n).collect::<String>()
+        text.chars()
+            .skip(skip + n)
+            .take(s.chars().count().saturating_sub(n))
+            .collect::<String>()
     };
+    let go = |a: &str| Some(("navigate", json!({"action":a})));
     let media = |a: &str| Some(("media_control", json!({"action":a})));
     match s {
         "que horas são" | "que dia é hoje" | "que horas sao" | "qual a data de hoje" => {
@@ -375,6 +412,39 @@ pub fn route(original: &str) -> Option<(&'static str, Value)> {
         | "o que você vê na tela"
         | "veja minha tela"
         | "olhe minha tela" => return Some(("read_screen", json!({"question":original}))),
+        "role para baixo" | "rola para baixo" | "rola pra baixo" | "role pra baixo"
+        | "desça a página" | "desce a página" | "desce mais" | "desce" => return go("scroll_down"),
+        "role para cima" | "rola para cima" | "rola pra cima" | "role pra cima"
+        | "suba a página" | "sobe a página" | "sobe mais" | "sobe" => return go("scroll_up"),
+        "próxima aba" | "vá para a próxima aba" | "vai pra próxima aba" => return go("next_tab"),
+        "aba anterior" | "volte para a aba anterior" | "volta pra aba anterior" => {
+            return go("previous_tab")
+        }
+        "nova aba" | "abra uma nova aba" | "abre uma nova aba" => return go("new_tab"),
+        "volte uma página" | "volta uma página" | "volte a página" | "página anterior" => {
+            return go("back")
+        }
+        "avance uma página" | "próxima página" => return go("forward"),
+        "recarregue a página" | "atualize a página" | "atualiza a página" => return go("reload"),
+        "quanto tempo usei cada aplicativo"
+        | "tempo de uso"
+        | "quais aplicativos eu usei hoje"
+        | "o que eu usei hoje" => return Some(("app_usage", json!({}))),
+        "o que abre com o computador"
+        | "quais aplicativos abrem com o computador"
+        | "aplicativos de inicialização" => return Some(("startup_apps", json!({}))),
+        "desligue o computador" | "desliga o computador" => {
+            return Some(("power", json!({"action":"shutdown"})))
+        }
+        "reinicie o computador" | "reinicia o computador" => {
+            return Some(("power", json!({"action":"restart"})))
+        }
+        "suspenda o computador" | "suspende o computador" | "coloque o computador para dormir" => {
+            return Some(("power", json!({"action":"suspend"})))
+        }
+        "notícias" | "últimas notícias" | "quais são as notícias" | "notícias de hoje" => {
+            return Some(("latest_news", json!({})))
+        }
         "previsão do tempo"
         | "como está o tempo"
         | "vai chover hoje"
@@ -458,6 +528,23 @@ pub fn route(original: &str) -> Option<(&'static str, Value)> {
     ] {
         if s.starts_with(prefix) {
             return Some(("remember", json!({"fact":tail(prefix.chars().count())})));
+        }
+    }
+    for prefix in ["esqueça que ", "esquece que ", "apague da memória que "] {
+        if s.starts_with(prefix) {
+            return Some((
+                "forget_memory",
+                json!({"fact":tail(prefix.chars().count())}),
+            ));
+        }
+    }
+    for prefix in ["feche o ", "feche a ", "fecha o ", "fecha a ", "feche ", "fecha "] {
+        if let Some(app) = s.strip_prefix(prefix) {
+            // "feche a aba", "feche isso": only the model can tell what that is.
+            if resolve_app(app).is_ok() {
+                return Some(("close_app", json!({"name":app})));
+            }
+            break;
         }
     }
     for prefix in [
@@ -582,8 +669,91 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "daily_brief",
-            "Resumo do dia com clima e lembretes.",
+            "Resumo do dia com clima, lembretes e notícias.",
             object(json!({}), json!([])),
+        ),
+        (
+            "latest_news",
+            "Principais notícias do Brasil agora.",
+            object(json!({}), json!([])),
+        ),
+        (
+            "forget_memory",
+            "Apaga uma lembrança que o usuário pediu para esquecer.",
+            object(json!({"fact":text("Trecho da lembrança")}), json!(["fact"])),
+        ),
+        (
+            "navigate",
+            "Move a página ou a aba da janela da frente.",
+            object(
+                json!({"action":{"type":"string","enum":["scroll_down","scroll_up","next_tab","previous_tab","new_tab","back","forward","reload"]}}),
+                json!(["action"]),
+            ),
+        ),
+        (
+            "close_app",
+            "Fecha um aplicativo aberto, como o botão de fechar da janela.",
+            object(json!({"name":text("Nome do aplicativo")}), json!(["name"])),
+        ),
+        (
+            "app_usage",
+            "Quanto tempo o usuário usou cada aplicativo.",
+            object(json!({"day":text("hoje, ontem ou AAAA-MM-DD")}), json!([])),
+        ),
+        (
+            "startup_apps",
+            "Lista os aplicativos que abrem junto com o computador.",
+            object(json!({}), json!([])),
+        ),
+        (
+            "set_startup_app",
+            "Liga ou desliga a abertura automática de um aplicativo.",
+            object(
+                json!({"name":text("Nome do aplicativo"),"enabled":{"type":"boolean"}}),
+                json!(["name", "enabled"]),
+            ),
+        ),
+        (
+            "clean_cache",
+            "Libera espaço apagando o cache de miniaturas.",
+            object(json!({}), json!([])),
+        ),
+        (
+            "move_file",
+            "Move um arquivo encontrado para outra pasta pessoal, sem substituir nada.",
+            object(
+                json!({"path":text("Caminho completo do arquivo"),"folder":text("Caminho completo da pasta de destino")}),
+                json!(["path", "folder"]),
+            ),
+        ),
+        (
+            "power",
+            "Suspende, reinicia ou desliga o computador.",
+            object(
+                json!({"action":{"type":"string","enum":["suspend","restart","shutdown"]}}),
+                json!(["action"]),
+            ),
+        ),
+        (
+            "add_calendar_event",
+            "Abre o Google Agenda com o compromisso preenchido. Quem salva é o usuário.",
+            object(
+                json!({"title":text("Título"),"when":text("Quando, em português: 'amanhã às 15h'"),"minutes":{"type":"integer","description":"Duração, 60 se não disser"}}),
+                json!(["title", "when"]),
+            ),
+        ),
+        (
+            "draft_email",
+            "Abre o Gmail com um e-mail escrito. Não envia: quem envia é o usuário. Nunca invente o endereço.",
+            object(
+                json!({"to":text("Endereço, vazio se não souber"),"subject":text("Assunto"),"body":text("Texto")}),
+                json!(["subject", "body"]),
+            ),
+        ),
+        (
+            "look_camera",
+            "Tira uma foto com a câmera para responder sobre o que o usuário mostra.",
+            object(json!({"question":text("O que verificar")}), json!([])),
         ),
     ]
 }
@@ -933,6 +1103,268 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+async fn news() -> Result<String, String> {
+    let url = reqwest::Url::parse("https://news.google.com/rss?hl=pt-BR&gl=BR&ceid=BR:pt-419")
+        .map_err(|_| "Endereço inválido.")?;
+    let lines: Vec<_> = titles(&tools::public_page(url).await?)
+        .into_iter()
+        .take(5)
+        .map(|t| format!("- {t}"))
+        .collect();
+    if lines.is_empty() {
+        return Err("Não consegui ler as notícias agora.".into());
+    }
+    Ok(format!("Notícias:\n{}", lines.join("\n")))
+}
+fn titles(feed: &str) -> Vec<String> {
+    feed.split("<item>")
+        .skip(1)
+        .filter_map(|item| {
+            let title = item.split_once("<title>")?.1.split_once("</title>")?.0;
+            let title = title
+                .trim_start_matches("<![CDATA[")
+                .trim_end_matches("]]>")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&");
+            Some(title.chars().take(160).collect())
+        })
+        .collect()
+}
+
+fn folder(kind: &str) -> std::path::PathBuf {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    home.join(kind)
+}
+/// (file name, shown name, opens at login). The user's copy wins over the system's.
+fn startup() -> Vec<(String, String, bool)> {
+    let mut found = std::collections::BTreeMap::new();
+    for root in ["/etc/xdg/autostart".into(), folder(".config/autostart")] {
+        for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            if !id.ends_with(".desktop") {
+                continue;
+            }
+            // Desktop plumbing the user never chose is left out.
+            let hidden = text.contains("NoDisplay=true");
+            let on = !text.contains("Hidden=true")
+                && !text.contains("X-GNOME-Autostart-enabled=false");
+            let name = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Name="))
+                .unwrap_or(&id)
+                .to_owned();
+            if hidden {
+                found.remove(&id);
+            } else {
+                found.insert(id, (name, on));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(id, (name, on))| (id, name, on))
+        .collect()
+}
+fn set_startup(name: &str, on: bool) -> Result<String, String> {
+    let wanted = name.trim().to_lowercase();
+    let error = "Não foi possível mudar a inicialização.";
+    let listed = startup()
+        .into_iter()
+        .find(|(_, n, _)| n.to_lowercase().contains(&wanted));
+    let id = match &listed {
+        Some((id, _, _)) => id.clone(),
+        None if on => resolve_app(name)?,
+        None => return Err(format!("{name} não abre junto com o computador.")),
+    };
+    let own = folder(".config/autostart");
+    let source = [
+        own.join(&id),
+        format!("/etc/xdg/autostart/{id}").into(),
+        folder(".local/share/applications").join(&id),
+        format!("/usr/share/applications/{id}").into(),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .ok_or(error)?;
+    let text = std::fs::read_to_string(source).map_err(|_| error)?;
+    let mut lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with("X-GNOME-Autostart-enabled=") && !l.starts_with("Hidden="))
+        .collect();
+    let head = lines
+        .iter()
+        .position(|l| *l == "[Desktop Entry]")
+        .ok_or(error)?;
+    let state = format!("X-GNOME-Autostart-enabled={on}");
+    lines.insert(head + 1, &state);
+    std::fs::create_dir_all(&own).map_err(|_| error)?;
+    std::fs::write(own.join(&id), lines.join("\n") + "\n").map_err(|_| error)?;
+    Ok(format!(
+        "{name} {} junto com o computador.",
+        if on { "agora abre" } else { "não abre mais" }
+    ))
+}
+fn clean_cache() -> Result<String, String> {
+    let mut freed = 0;
+    let mut pending = vec![folder(".cache/thumbnails")];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                pending.push(entry.path());
+            } else if meta.is_file()
+                && entry.path().extension().is_some_and(|e| e == "png")
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                freed += meta.len();
+            }
+        }
+    }
+    Ok(format!(
+        "Liberei {:.0} MB de miniaturas.",
+        freed as f64 / 1_048_576.0
+    ))
+}
+fn move_file(profile: &AgentProfile, from: &str, to: &str) -> Result<String, String> {
+    let from = tools::permitted_path(profile, from)?;
+    let to = tools::permitted_path(profile, to)?;
+    if !from.is_file() || !to.is_dir() {
+        return Err("Informe um arquivo e uma pasta que existam.".into());
+    }
+    let target = to.join(from.file_name().ok_or("Arquivo inválido.")?);
+    // A hard link fails when the name is taken, so nothing is ever replaced.
+    match std::fs::hard_link(&from, &target) {
+        Ok(()) => std::fs::remove_file(&from).map_err(|_| "Não foi possível mover o arquivo.")?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err("Já existe um arquivo com esse nome nessa pasta.".into())
+        }
+        Err(_) => return Err("Só movo arquivos entre pastas do mesmo disco.".into()),
+    }
+    Ok(format!("Movido para {}", target.display()))
+}
+async fn camera() -> Result<ToolOutput, String> {
+    if !Path::new("/dev/video0").exists() {
+        return Err("Nenhuma câmera encontrada.".into());
+    }
+    let out = tokio::time::timeout(
+        Duration::from_secs(10),
+        Command::new("/usr/bin/ffmpeg")
+            .args([
+                "-nostdin", "-loglevel", "error", "-f", "v4l2", "-i", "/dev/video0",
+                // The first frames come dark while the camera adjusts.
+                "-vf", "select=gte(n\\,12),scale=1024:-2", "-frames:v", "1", "-f", "image2pipe",
+                "-c:v", "mjpeg", "pipe:1",
+            ])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| "A câmera demorou para responder.")?
+    .map_err(|_| "O ffmpeg não está disponível.")?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err("A câmera está em uso ou não respondeu.".into());
+    }
+    Ok(ToolOutput {
+        text: "Foto da câmera tirada agora.".into(),
+        screenshot: Some(format!("data:image/jpeg;base64,{}", base64(&out.stdout))),
+    })
+}
+
+/// Counts the front application while the user is active. Only its name is kept, never the title.
+fn track(store: &MemoryStore, seconds: i64) -> Option<()> {
+    if store.setting(APPS).as_deref() != Some("1") {
+        return None;
+    }
+    let ask = |program: &str, args: &[&str]| {
+        let out = std::process::Command::new(program).args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let idle = ask(
+        "gdbus",
+        &[
+            "call",
+            "--session",
+            "--dest",
+            "org.gnome.Mutter.IdleMonitor",
+            "--object-path",
+            "/org/gnome/Mutter/IdleMonitor/Core",
+            "--method",
+            "org.gnome.Mutter.IdleMonitor.GetIdletime",
+        ],
+    )?;
+    let idle: u64 = idle
+        .split(' ')
+        .nth(1)?
+        .trim_end_matches(|c: char| !c.is_ascii_digit())
+        .parse()
+        .ok()?;
+    if idle > 120_000 {
+        return None;
+    }
+    let window = ask("xprop", &["-root", "_NET_ACTIVE_WINDOW"])?;
+    let id = window.split_whitespace().last()?.to_owned();
+    let class = ask("xprop", &["-id", &id, "WM_CLASS"])?;
+    let app: String = class.split('"').nth(3)?.chars().take(60).collect();
+    store
+        .connect()
+        .ok()?
+        .execute(
+            "INSERT INTO app_usage VALUES(date('now','localtime'),?1,?2) ON CONFLICT(day,app) DO UPDATE SET seconds=seconds+?2",
+            rusqlite::params![app, seconds],
+        )
+        .ok()?;
+    Some(())
+}
+fn usage(store: &MemoryStore, day: &str) -> Result<String, String> {
+    if store.setting(APPS).as_deref() != Some("1") {
+        return Err(
+            "O tempo de uso está desligado. Ligue em Configurações → Assistente para começar a contar."
+                .into(),
+        );
+    }
+    let day = match day.trim().to_lowercase().as_str() {
+        "" | "hoje" => local_time(store, "%Y-%m-%d"),
+        "ontem" => store
+            .connect()?
+            .query_row("SELECT date('now','localtime','-1 day')", [], |r| r.get(0))
+            .map_err(|_| "Data inválida.")?,
+        other => other.to_owned(),
+    };
+    let db = store.connect()?;
+    let error = "Tempo de uso indisponível.";
+    let mut stmt = db
+        .prepare("SELECT app,seconds FROM app_usage WHERE day=?1 ORDER BY seconds DESC LIMIT 12")
+        .map_err(|_| error)?;
+    let rows: Vec<(String, i64)> = stmt
+        .query_map([&day], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|_| error)?
+        .collect::<Result<_, _>>()
+        .map_err(|_| error)?;
+    if rows.is_empty() {
+        return Ok("Nada registrado nesse dia.".into());
+    }
+    Ok(rows
+        .iter()
+        .map(|(app, s)| {
+            let m = (s + 30) / 60;
+            if m >= 60 {
+                format!("- {app}: {} h {} min", m / 60, m % 60)
+            } else {
+                format!("- {app}: {} min", m.max(1))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
 pub async fn execute(
     profile: &AgentProfile,
     name: &str,
@@ -1073,12 +1505,97 @@ pub async fn execute(
             format!("Abri {url} no navegador.")
         }
         "read_screen" => return screen().await,
+        "look_camera" => return camera().await,
+        "latest_news" => news().await?,
+        "navigate" | "close_app" => crate::pilot::Pilot::start()?.act(name, args).await?,
+        "app_usage" => usage(store, &optional("day"))?,
+        "forget_memory" => {
+            let wanted = arg(args, "fact")?.to_lowercase();
+            let found: Vec<_> = store
+                .list_notes()?
+                .into_iter()
+                .filter(|n| n.content.to_lowercase().contains(&wanted))
+                .collect();
+            let [note] = found.as_slice() else {
+                return Err(if found.is_empty() {
+                    "Não tenho essa lembrança.".into()
+                } else {
+                    "Há mais de uma lembrança assim. Diga um trecho maior.".into()
+                });
+            };
+            store.delete_note(&note.id)?;
+            format!("Esqueci: {}.", note.content)
+        }
+        "startup_apps" => {
+            let list: Vec<_> = startup()
+                .into_iter()
+                .map(|(_, n, on)| format!("- {n}: {}", if on { "ligado" } else { "desligado" }))
+                .collect();
+            if list.is_empty() {
+                "Nenhum aplicativo abre junto com o computador.".into()
+            } else {
+                list.join("\n")
+            }
+        }
+        "set_startup_app" => set_startup(
+            arg(args, "name")?,
+            args["enabled"].as_bool().ok_or("Diga se é para ligar ou desligar.")?,
+        )?,
+        "clean_cache" => clean_cache()?,
+        "move_file" => move_file(profile, arg(args, "path")?, arg(args, "folder")?)?,
+        "power" => {
+            let (verb, done) = match arg(args, "action")? {
+                "suspend" => ("suspend", "Suspendendo."),
+                "restart" => ("reboot", "Reiniciando."),
+                "shutdown" => ("poweroff", "Desligando."),
+                _ => return Err("Ação de energia inválida.".into()),
+            };
+            run("systemctl", &[verb]).await?;
+            done.into()
+        }
+        "add_calendar_event" => {
+            let (_, when) = parse_when(arg(args, "when")?)
+                .ok_or("Não entendi o horário. Exemplo: “amanhã às 15h”.")?;
+            let start = due(store, &when)?;
+            let minutes = args["minutes"].as_i64().unwrap_or(60).clamp(5, 1440);
+            let stamp = |s: i64| -> Result<String, String> {
+                store
+                    .connect()?
+                    .query_row("SELECT strftime('%Y%m%dT%H%M%SZ',?1,'unixepoch')", [s], |r| r.get(0))
+                    .map_err(|_| "Horário inválido.".into())
+            };
+            let url = format!(
+                "https://calendar.google.com/calendar/render?action=TEMPLATE&text={}&dates={}/{}",
+                encode(arg(args, "title")?),
+                stamp(start)?,
+                stamp(start + minutes * 60)?
+            );
+            run("xdg-open", &[&url]).await?;
+            format!("Abri o compromisso para {} no Google Agenda. Falta você salvar.", label(store, start))
+        }
+        "draft_email" => {
+            let body: String = arg(args, "body")?.chars().take(3000).collect();
+            if crate::delegate::sensitive(&body) {
+                return Err("O texto parece ter uma credencial.".into());
+            }
+            let url = format!(
+                "https://mail.google.com/mail/?view=cm&fs=1&to={}&su={}&body={}",
+                encode(&optional("to")),
+                encode(&optional("subject")),
+                encode(&body)
+            );
+            run("xdg-open", &[&url]).await?;
+            "Abri o rascunho no Gmail. Falta você conferir e enviar.".into()
+        }
         "daily_brief" => {
             let mut parts = vec![format!("Hoje é {}.", now_text(store))];
             if store.setting(CITY).is_some_and(|c| !c.is_empty()) {
                 parts.push(weather(store, "").await.unwrap_or_else(|e| e));
             }
             parts.push(format!("Lembretes:\n{}", reminder_text(store)?));
+            if let Ok(news) = news().await {
+                parts.push(news);
+            }
             parts.join("\n\n")
         }
         _ => return Err("Ferramenta desconhecida.".into()),
@@ -1097,6 +1614,14 @@ pub fn resolve_app(name: &str) -> Result<String, String> {
         "vs code" | "vscode" | "visual studio code" => "code",
         "navegador" => "brave-browser",
         "terminal" => "org.gnome.terminal",
+        // The system registers these only in English.
+        "editor de texto" | "bloco de notas" => "org.gnome.texteditor",
+        "configurações" | "configurações do sistema" => "org.gnome.settings",
+        "monitor do sistema" => "org.gnome.systemmonitor",
+        "câmera" => "org.gnome.snapshot",
+        "gravador de som" => "org.gnome.soundrecorder",
+        "relógio" | "relógios" => "org.gnome.clocks",
+        "agenda" | "calendário" => "org.gnome.calendar",
         other => other,
     };
     let apps = tools::apps();
@@ -1262,7 +1787,7 @@ pub fn dismiss_reminder(id: i64, store: tauri::State<'_, MemoryStore>) -> Result
 #[tauri::command]
 pub fn get_settings(store: tauri::State<'_, MemoryStore>) -> Value {
     let on = |k| store.setting(k).as_deref() == Some("1");
-    json!({"assistantMode":on(MODE),"shareHistory":on(HISTORY),"speak":on("speak"),"google":on(GOOGLE),"city":store.setting(CITY).unwrap_or_default()})
+    json!({"assistantMode":on(MODE),"shareHistory":on(HISTORY),"speak":on("speak"),"google":on(GOOGLE),"trackApps":on(APPS),"wakeOnly":on("call_wake"),"city":store.setting(CITY).unwrap_or_default()})
 }
 #[tauri::command]
 pub fn set_setting(
@@ -1271,7 +1796,7 @@ pub fn set_setting(
     store: tauri::State<'_, MemoryStore>,
 ) -> Result<(), String> {
     let valid = match key.as_str() {
-        MODE | HISTORY | GOOGLE | "speak" => matches!(value.as_str(), "0" | "1"),
+        MODE | HISTORY | GOOGLE | APPS | "call_wake" | "speak" => matches!(value.as_str(), "0" | "1"),
         CITY => value.chars().count() <= 80,
         _ => false,
     };
@@ -1331,6 +1856,7 @@ pub fn start_clock(app: tauri::AppHandle, store: MemoryStore) {
             }
             let _ = app.emit("assistant", event);
         }
+        track(&store, 10);
         std::thread::sleep(Duration::from_secs(10));
     });
 }
@@ -1411,6 +1937,35 @@ mod tests {
         ] {
             assert!(route(text).is_none(), "{text}");
         }
+    }
+    #[test]
+    fn spoken_commands_route_too() {
+        assert_eq!(route("Desce a página.").unwrap().1["action"], "scroll_down");
+        assert_eq!(route("Próxima aba, por favor").unwrap().1["action"], "next_tab");
+        assert_eq!(
+            route("Atlas, me lembra de Pagar a Luz às 9h pra mim").unwrap().1["text"],
+            "Pagar a Luz"
+        );
+        assert_eq!(route("Esqueça que moro em Recife").unwrap().1["fact"], "moro em Recife");
+        assert!(route("feche a aba").is_none());
+        assert!(!always_asks("power").unwrap().is_empty() && always_asks("set_volume").is_none());
+    }
+    #[test]
+    fn reads_headlines_and_never_replaces_files() {
+        let feed = "<title>Canal</title><item><title>A &amp; B</title></item><item><title><![CDATA[C]]></title></item>";
+        assert_eq!(titles(feed), ["A & B", "C"]);
+        let dir = tempfile::tempdir_in(folder("")).unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(&a, "novo").unwrap();
+        std::fs::write(b.join("a"), "antigo").unwrap();
+        let store = MemoryStore::open(dir.path().join("db")).unwrap();
+        let mut profile = store.profile(crate::profile::PRINCIPAL_ID).unwrap();
+        profile.permissions.folders = vec![dir.path().to_string_lossy().into_owned()];
+        let go = || move_file(&profile, &a.to_string_lossy(), &b.to_string_lossy());
+        assert!(go().is_err() && a.exists());
+        std::fs::remove_file(b.join("a")).unwrap();
+        assert!(go().is_ok() && !a.exists() && b.join("a").exists());
     }
     #[test]
     fn reminders_and_routines_fire_once() {

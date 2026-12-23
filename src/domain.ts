@@ -44,6 +44,8 @@ export interface AppSettings {
   speak: boolean;
   city: string;
   google: boolean;
+  trackApps: boolean;
+  wakeOnly: boolean;
 }
 export const connectionNames: Record<string, string> = {
   local: "Local",

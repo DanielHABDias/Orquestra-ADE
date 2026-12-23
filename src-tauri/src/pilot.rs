@@ -1,5 +1,5 @@
 // Controle de janelas por acessibilidade. Ideia do Pilot do OpenUltron 655b514d
-// (pilot_mode.py e desktop_control.py, Apache-2.0), refeita para AT-SPI no Linux.
+// (pilot_mode.py e desktop_control.py, Apache-2.0), refeita para AT-SPI, X11 e imagem da janela no Linux.
 use serde_json::{json, Value};
 use std::{process::Stdio, time::Duration};
 use tokio::{
@@ -10,16 +10,26 @@ use tokio::{
 pub fn handles(name: &str) -> bool {
     matches!(
         name,
-        "list_windows" | "read_window" | "click_element" | "type_text" | "press_keys"
+        "list_windows"
+            | "read_window"
+            | "click_element"
+            | "type_text"
+            | "press_keys"
+            | "look_window"
+            | "click_point"
+            | "scroll"
     )
 }
 pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
     vec![
-        ("list_windows", "Lista as janelas que você pode controlar.", json!({"type":"object","properties":{}})),
-        ("read_window", "Lê os controles e textos de uma janela, com um número para cada controle. Use antes de clicar e depois de agir, para conferir.", json!({"type":"object","properties":{"app":{"type":"string","description":"Nome do aplicativo ou da janela"}},"required":["app"]})),
+        ("list_windows", "Lista as janelas abertas, da frente para o fundo.", json!({"type":"object","properties":{}})),
+        ("read_window", "Lê os controles e textos de uma janela, com um número para cada controle. Use antes de clicar e depois de agir, para conferir. Sem app, lê a janela da frente.", json!({"type":"object","properties":{"app":{"type":"string","description":"Nome do aplicativo ou da janela"}}})),
         ("click_element", "Clica em um controle pelo número lido.", json!({"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]})),
-        ("type_text", "Escreve em um campo pelo número lido. Nunca use para senhas, cartões ou documentos.", json!({"type":"object","properties":{"id":{"type":"integer"},"text":{"type":"string"},"replace":{"type":"boolean","description":"true substitui o conteúdo"}},"required":["id","text"]})),
-        ("press_keys", "Pressiona um atalho na janela em foco, como enter ou ctrl+f.", json!({"type":"object","properties":{"app":{"type":"string"},"keys":{"type":"string"}},"required":["app","keys"]})),
+        ("type_text", "Escreve em um campo pelo número lido. Sem id, digita no campo que está em foco no app. Nunca use para senhas, cartões ou documentos.", json!({"type":"object","properties":{"id":{"type":"integer"},"app":{"type":"string"},"text":{"type":"string"},"replace":{"type":"boolean","description":"true substitui o conteúdo"}},"required":["text"]})),
+        ("press_keys", "Pressiona uma tecla ou atalho em uma janela, como enter, ctrl+f ou ctrl+l. Sem app, usa a janela da frente.", json!({"type":"object","properties":{"app":{"type":"string"},"keys":{"type":"string"}},"required":["keys"]})),
+        ("look_window", "Vê a imagem de uma janela. Use quando read_window não mostrar o que você precisa, como ícones sem nome, páginas e jogos. Sem app, vê a janela da frente.", json!({"type":"object","properties":{"app":{"type":"string"}}})),
+        ("click_point", "Clica em um ponto da última imagem de look_window, em pixels dessa imagem.", json!({"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"},"target":{"type":"string","description":"O que há nesse ponto, como 'botão Enviar'"},"double":{"type":"boolean"},"right":{"type":"boolean"}},"required":["x","y","target"]})),
+        ("scroll", "Rola uma janela.", json!({"type":"object","properties":{"app":{"type":"string"},"direction":{"type":"string","enum":["up","down"]},"amount":{"type":"integer","description":"Passos da roda do mouse, de 1 a 30"}},"required":["direction"]})),
     ]
 }
 
@@ -99,6 +109,13 @@ pub struct Pilot {
     output: Lines<BufReader<ChildStdout>>,
     pub approved: Vec<String>,
     pub current: String,
+    pub image: Option<String>,
+}
+/// What the user reads before allowing, and whether it always needs a fresh yes.
+pub struct Target {
+    pub app: String,
+    pub label: String,
+    pub risky: bool,
 }
 impl Pilot {
     pub fn start() -> Result<Self, String> {
@@ -118,6 +135,7 @@ impl Pilot {
             _child: child,
             approved: Vec::new(),
             current: String::new(),
+            image: None,
         })
     }
     async fn ask(&mut self, request: Value) -> Result<Value, String> {
@@ -137,20 +155,46 @@ impl Pilot {
             None => Ok(answer),
         }
     }
-    /// What the user reads before allowing: (app, label of the control or keys).
-    pub async fn describe(&mut self, name: &str, args: &Value) -> Result<(String, String), String> {
-        let text = |k: &str| args[k].as_str().unwrap_or("").to_owned();
-        Ok(match name {
-            "list_windows" => (String::new(), String::new()),
-            "read_window" => (text("app"), String::new()),
-            "press_keys" => (text("app"), text("keys")),
-            _ => {
-                let found = self.ask(json!({"do":"describe","id":args["id"]})).await?;
-                (
-                    found["app"].as_str().unwrap_or("").into(),
-                    found["text"].as_str().unwrap_or("").into(),
-                )
-            }
+    pub async fn describe(&mut self, name: &str, args: &Value) -> Result<Target, String> {
+        let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_owned();
+        let keys = text(args, "keys");
+        let known = matches!(name, "click_element" | "type_text") && args["id"].is_i64();
+        let (app, label, mut risk) = if name == "list_windows" {
+            (String::new(), String::new(), false)
+        } else if known {
+            let found = self.ask(json!({"do":"describe","id":args["id"]})).await?;
+            let label = text(&found, "text");
+            let risk = name == "click_element" && risky(name, &label);
+            (text(&found, "app"), label, risk)
+        } else if name == "click_point" {
+            let found = self
+                .ask(json!({"do":"spot","x":args["x"],"y":args["y"]}))
+                .await?;
+            let (real, said) = (text(&found, "text"), text(args, "target"));
+            let risk = risky(name, &real) || risky(name, &said);
+            let label = if real.is_empty() || said.contains(&real) {
+                said
+            } else {
+                format!("{said} ({real})")
+            };
+            (text(&found, "app"), label, risk)
+        } else {
+            let enter = keys.to_lowercase().contains("enter");
+            let found = self
+                .ask(json!({"do":"resolve","app":args["app"],"enter":enter}))
+                .await?;
+            let risk = name == "press_keys"
+                && risky(name, &keys)
+                && !(keys.trim().eq_ignore_ascii_case("enter") && found["plain"] == true);
+            (text(&found, "text"), keys, risk)
+        };
+        if name == "click_element" && label.is_empty() {
+            risk = true;
+        }
+        Ok(Target {
+            app,
+            label,
+            risky: risk,
         })
     }
     pub async fn act(&mut self, name: &str, args: &Value) -> Result<String, String> {
@@ -172,13 +216,31 @@ impl Pilot {
                 if text.is_empty() || text.len() > 8000 || crate::delegate::sensitive(text) {
                     return Err("Texto vazio, longo demais ou com possível credencial.".into());
                 }
-                self.ask(json!({"do":"type","id":args["id"],"text":text,"replace":args["replace"].as_bool().unwrap_or(true)}))
+                self.ask(json!({"do":"type","id":args["id"],"app":args["app"],"text":text,"replace":args["replace"].as_bool().unwrap_or(true)}))
                     .await?
             }
             "press_keys" => {
                 self.ask(json!({"do":"press","app":args["app"],"keys":args["keys"].as_str().unwrap_or("")}))
                     .await?
             }
+            "look_window" => {
+                let mut a = self.ask(json!({"do":"look","app":args["app"]})).await?;
+                self.current = a["app"].as_str().unwrap_or("").into();
+                if let Value::String(image) = a["image"].take() {
+                    self.image = Some(image);
+                }
+                a
+            }
+            "click_point" => {
+                self.ask(json!({"do":"point","x":args["x"],"y":args["y"],"double":args["double"],"right":args["right"]}))
+                    .await?
+            }
+            "scroll" => {
+                self.ask(json!({"do":"scroll","app":args["app"],"direction":args["direction"],"amount":args["amount"]}))
+                    .await?
+            }
+            "navigate" => self.ask(json!({"do":"navigate","action":args["action"]})).await?,
+            "close_app" => self.ask(json!({"do":"close","app":args["name"]})).await?,
             _ => return Err("Ação desconhecida.".into()),
         };
         Ok(answer["text"].as_str().unwrap_or("Feito.").into())

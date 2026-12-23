@@ -80,7 +80,7 @@ async fn start_run(
                 && nim::Operation::requested(&request.prompt).is_some()))
         && request.attachment.is_none()
         && ((!assisted && search::requested_query(&request.prompt).is_some())
-            || desktop::route(&request.prompt, &store.profiles()?)?
+            || desktop::direct(&request.prompt, &store.profiles()?, assisted)?
                 // With the vision model available, it looks at the screen itself.
                 .is_some_and(|(tool, _)| !(assisted && tool == "read_screen"))
             || request
@@ -91,7 +91,7 @@ async fn start_run(
     {
         if profile.connection == "nim"
             && !assisted
-            && desktop::route(&request.prompt, &store.profiles()?)?
+            && desktop::direct(&request.prompt, &store.profiles()?, assisted)?
                 .is_some_and(|(tool, _)| tool == "open_application")
         {
             return Err("Escolha pelo nome exato um aplicativo instalado pelo sistema.".into());
@@ -436,7 +436,10 @@ pub fn run() {
             team::draft_agent,
             voice::speak,
             voice::stop_speaking,
-            voice::listen,
+            voice::start_call,
+            voice::end_call,
+            voice::mute_call,
+            voice::show_main,
             load_thread,
             append_turn,
             list_memories,
@@ -465,10 +468,19 @@ pub fn run() {
             transcribe_recording
         ])
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let tauri::WindowEvent::Focused(front) = event {
+                voice::show_pill(window.app_handle(), !front);
+            }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<RunManager>().cancel_all();
                 window.state::<media::Recorder>().cancel();
                 window.state::<voice::Voice>().stop();
+                if let Some(pill) = window.app_handle().get_webview_window("call") {
+                    let _ = pill.destroy();
+                }
             }
         })
         .run(tauri::generate_context!())

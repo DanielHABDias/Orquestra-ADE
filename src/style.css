@@ -234,9 +234,6 @@ ul { list-style: none; }
 .notice { background: var(--warn-soft); }
 .notice .quiet-button { margin-left: 8px; }
 .error { color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, transparent); overflow-wrap: anywhere; }
-.voice-strip { display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 13px; color: var(--muted); }
-.voice-strip i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
-.voice-strip.hearing i, .voice-strip.speaking i, .voice-strip.thinking i { animation: pulse 0.8s infinite; }
 .voice-row { display: flex; align-items: center; gap: 12px; min-height: 60px; }
 .wave { flex: 1; display: flex; align-items: center; gap: 3px; height: 38px; overflow: hidden; }
 .wave i { flex: 1; min-width: 2px; border-radius: 2px; background: var(--accent); }
@@ -244,6 +241,69 @@ ul { list-style: none; }
 .voice-time { font-variant-numeric: tabular-nums; }
 .voice-spinner { width: 17px; height: 17px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
+
+/* Chamada */
+.call-button, .call-begin, .welcome-call { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.call-button { padding: 7px 14px; border-radius: 18px; background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: 13px; }
+.call-button.on { background: var(--soft); color: var(--accent); }
+.welcome-call { margin-top: 14px; }
+.call-stage { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 24px 14px; text-align: center; }
+.call-stage > :first-child { margin-top: auto; }
+.call-stage > :last-child { margin-bottom: auto; }
+.orb { width: min(270px, 34vh); height: min(270px, 34vh); flex-shrink: 0; color: var(--accent); transition: color 0.4s, opacity 0.4s, width 0.3s, height 0.3s; }
+.orb.muted, .orb.starting { color: var(--muted); opacity: 0.6; }
+.orb.confirm { color: var(--warn); }
+.call-stage:has(.call-terms) .orb { width: min(170px, 22vh); height: min(170px, 22vh); }
+.call-stage h1 { font-size: 25px; letter-spacing: -0.02em; }
+.call-lead { max-width: 420px; color: var(--muted); }
+.call-terms { display: grid; gap: 12px; max-width: 500px; margin: 8px 0; text-align: left; }
+.call-terms li { display: flex; gap: 13px; }
+.call-terms svg { width: 18px; height: 18px; flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.call-wake { display: inline-flex; align-items: center; gap: 11px; cursor: pointer; }
+.call-actions, .call-controls { display: flex; justify-content: center; gap: 10px; margin-top: 6px; }
+.call-phase { font-size: 18px; font-weight: 620; }
+.call-words { display: grid; justify-items: center; align-content: start; gap: 12px; width: 100%; max-width: 580px; min-height: 64px; overflow-y: auto; scrollbar-width: thin; }
+.call-stage:has(.call-answer) .orb, .call-stage:has(.call-steps) .orb { width: 26vh; height: 26vh; }
+.call-stage.confirm .orb { width: 18vh; height: 18vh; }
+.call-heard { color: var(--muted); overflow-wrap: anywhere; }
+.call-answer { font-size: 16px; overflow-wrap: anywhere; }
+.call-tips { max-width: 420px; color: var(--muted); }
+.call-question { display: grid; justify-items: center; gap: 8px; padding: 16px 22px; border: 1px solid var(--warn); border-radius: 18px; background: var(--warn-soft); }
+.call-question strong { font-size: 16px; overflow-wrap: anywhere; }
+.call-question span { display: flex; gap: 9px; margin-top: 4px; }
+.call-steps { display: grid; gap: 6px; text-align: left; font-size: 13px; }
+.call-steps li { display: flex; align-items: center; gap: 9px; color: var(--muted); overflow-wrap: anywhere; }
+.call-steps li.running { color: var(--ink); }
+.call-steps i { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--line); }
+.call-steps .done i { background: var(--accent); }
+.call-steps .running i { background: var(--accent); animation: pulse 0.9s infinite; }
+.call-steps .failed i, .call-steps .denied i { background: var(--danger); }
+.call-controls { flex-shrink: 0; gap: 20px; padding-top: 6px; }
+.call-round { display: grid; justify-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.call-round svg { width: 52px; height: 52px; padding: 16px; border-radius: 50%; background: var(--hover); color: var(--ink); transition: background 0.15s; }
+.call-round:hover svg { background: var(--line); }
+.call-round.off svg { background: var(--ink); color: var(--bg); }
+.call-round.end svg { background: var(--danger); color: #fff; }
+.call-chip { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 12; display: inline-flex; align-items: center; gap: 9px; padding: 7px 15px; border-radius: 18px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 600; box-shadow: var(--shadow); }
+.call-chip i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: pulse 1.2s infinite; }
+
+/* Janela flutuante da chamada, sempre escura para aparecer sobre qualquer programa. */
+.floating, .floating body { background: transparent; }
+.call-pill { display: flex; align-items: center; gap: 11px; height: calc(100% - 12px); margin: 6px; padding: 0 13px 0 11px; border-radius: 26px; background: #141a18; color: #eef3f0; box-shadow: 0 3px 8px #0006; cursor: default; user-select: none; }
+.pill-orb { display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; }
+.pill-orb i { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #b7f5e2, #2fb393 55%, #10614f); box-shadow: 0 0 calc(5px + 22px * var(--level)) #3fd6b0; transform: scale(calc(1 + 0.45 * var(--level))); transition: transform 0.12s, box-shadow 0.12s; }
+.working .pill-orb i, .thinking .pill-orb i, .speaking .pill-orb i { animation: pulse 0.9s infinite; }
+.confirm .pill-orb i { background: radial-gradient(circle at 34% 30%, #ffe9bb, #e0a23b 55%, #87580f); box-shadow: 0 0 12px #e0a23b; }
+.muted .pill-orb i, .starting .pill-orb i { background: #59635f; box-shadow: none; }
+.pill-text { flex: 1; min-width: 0; display: grid; line-height: 1.3; }
+.pill-text strong { font-size: 13px; }
+.pill-text span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; color: #b3beb9; overflow-wrap: anywhere; }
+.pill-round { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%; background: #2a3330; }
+.pill-round:hover { background: #3a4541; }
+.pill-round.off { background: #eef3f0; color: #141a18; }
+.pill-round.end { background: #c4503b; }
+.pill-yes, .pill-no { height: 34px; padding: 0 13px; border-radius: 17px; font-size: 13px; font-weight: 650; background: #2a3330; }
+.pill-yes { background: #2fb393; color: #06231c; }
 
 /* Equipe */
 .team-panel { width: 336px; min-height: 0; flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--side); }
@@ -440,7 +500,8 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent);
 @media (max-width: 860px) {
   .sidebar { width: 214px; }
   .topbar { padding: 0 12px; }
-  .hands-free, .team-toggle { font-size: 0; gap: 0; padding: 8px 10px; }
+  .team-toggle { font-size: 0; gap: 0; padding: 8px 10px; }
+  .call-button span { display: none; }
   .agent-model { max-width: 140px; }
   .thread { padding-inline: 14px; }
   .composer-area { padding-inline: 14px; }

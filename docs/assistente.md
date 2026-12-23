@@ -4,10 +4,21 @@
 
 - **Comandos diretos**, sem modelo: hora, clima, lembretes, volume, brilho, mídia, bloqueio de tela, estado do computador, memória, busca de arquivos, sites, resumo do dia e leitura da tela.
 - **Modo assistente** (Configurações, desligado de fábrica): com o Claude ou o Nemotron, o Atlas encadeia ferramentas (`agent_loop.rs`). A conversa recente e os resultados vão para o provedor escolhido. Ver [Claude pela assinatura](integracoes-atlas.md#claude-pela-assinatura).
-- **Controle de janelas** (`pilot.rs`, `pilot.py`): lê botões e campos pela acessibilidade do Linux, clica e escreve sem mover o mouse. Uma autorização por aplicativo em cada tarefa. Enviar, apagar, comprar, Enter e similares sempre perguntam. Campos de senha são recusados.
-- **Mãos livres** (`voice.rs`, `listen.py`): escuta local, palavra “Atlas”, resposta falada e “Atlas, pare”.
+- **Controle de janelas** (`pilot.rs`, `pilot.py`): lê botões e campos pela acessibilidade do Linux. Quando um programa não os mostra, como Discord, navegadores e jogos, usa a imagem da janela e move o mouse até o ponto. Uma autorização por aplicativo em cada tarefa. Enviar, apagar, comprar, Enter e similares sempre perguntam. Campos de senha são recusados.
+- **Outras ações**: fechar aplicativo, mover arquivo, rolar e trocar de aba, notícias (Google Notícias), câmera, suspender, reiniciar ou desligar, abertura automática, limpar miniaturas, tempo de uso dos aplicativos (desligado de fábrica) e preparar e-mail ou compromisso no programa padrão, sem enviar.
 
-Pedem confirmação: tela, arquivos, texto copiado, memórias e qualquer ação depois de conteúdo vindo da internet. Texto com possível credencial não volta ao modelo.
+## Chamada
+
+**Iniciar chamada** liga a escuta e o modo assistente (`voice.rs`, `listen.py`, `useCall.ts`). A partir daí, qualquer fala é um pedido.
+
+- A fala é transcrita no computador. O texto, o conteúdo das janelas e a conversa recente vão para a Anthropic ou a NVIDIA.
+- Ver e usar janelas, buscar arquivos e consultar memórias não pedem confirmação durante a chamada. Enviar, apagar, comprar, fechar, desligar e usar a câmera pedem. Só uma frase que seja inteira um “sim” confirma.
+- “Pare” ou Esc duas vezes interrompe a fala e a tarefa. `escape.py` observa somente a tecla Esc, e só durante a chamada.
+- **Mudo** encerra o processo do microfone. “Encerrar a chamada” fecha tudo.
+- Com outro programa na frente, uma janela pequena mostra o estado e os botões.
+- Nas Configurações, dá para exigir a palavra “Atlas” em cada pedido.
+
+Fora da chamada, pedem confirmação: tela, arquivos, texto copiado, memórias e qualquer ação depois de conteúdo vindo da internet. Texto com possível credencial não volta ao modelo.
 
 ## Agentes
 
@@ -28,7 +39,7 @@ Pedem confirmação: tela, arquivos, texto copiado, memórias e qualquer ação 
 ## Teste
 
 ```bash
-python3 scripts/smoke-assistente.py --calculator
+python3 scripts/smoke-assistente.py --call
 ```
 
-Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. Sem opções, cobre equipe, grupo, skills, rotinas, rolagem e telas. Com `--claude`, usa o CLI instalado contra uma API simulada e testa ferramentas, isolamento da pasta e fluxo em paralelo.
+Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. `--call` faz uma chamada com fala sintética e `--call --live` usa a assinatura Claude real. `--calculator` opera a Calculadora. Sem opções, cobre equipe, grupo, skills, rotinas, rolagem e telas. Com `--claude`, usa o CLI instalado contra uma API simulada e testa ferramentas, isolamento da pasta e fluxo em paralelo.

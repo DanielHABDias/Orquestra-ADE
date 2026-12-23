@@ -4,9 +4,10 @@
 Uses a temporary database and a local stand-in for NVIDIA. With --calculator,
 the stand-in decides the steps and Atlas really operates the Calculator.
 """
-import argparse, base64, json, os, re, sqlite3, subprocess, tempfile, time, urllib.error, urllib.request
+import argparse, base64, ctypes, json, os, re, sqlite3, struct, subprocess, tempfile, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from queue import Empty, Queue
 from threading import Thread
 import socket
 
@@ -32,6 +33,50 @@ def wait(fn, label, timeout=30):
     raise AssertionError('Timeout: ' + label)
 
 
+class Mic(Thread):
+    """Plays synthetic speech into a named pipe that the app reads as the microphone."""
+    RATE = 22050
+
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        os.mkfifo(path)
+        self.path, self.queue, self.voice, self.audio = path, Queue(), ctypes.CDLL('libespeak-ng.so.1'), bytearray()
+        kind = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_short), ctypes.c_int, ctypes.c_void_p)
+        self.callback = kind(lambda wav, n, _: self.audio.extend(ctypes.string_at(wav, n * 2) if wav and n else b'') or 0)
+        self.voice.espeak_Initialize(1, 500, None, 0)
+        self.voice.espeak_SetSynthCallback(self.callback)
+        self.voice.espeak_SetVoiceByName(b'pt-br')
+        self.voice.espeak_SetParameter(1, 140, 0)
+
+    def say(self, text):
+        self.audio.clear()
+        data = text.encode()
+        self.voice.espeak_Synth(data, len(data) + 1, 0, 1, 0, 1, None, None)
+        self.voice.espeak_Synchronize()
+        self.queue.put(bytes(self.audio))
+        print('SAY ', text, flush=True)
+
+    def run(self):
+        while True:
+            try:
+                with open(self.path, 'wb', buffering=0) as pipe:
+                    pipe.write(b'RIFF' + struct.pack('<I', 0x7fffffff) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, self.RATE, self.RATE * 2, 2, 16) + b'data' + struct.pack('<I', 0x7fffff00))
+                    left, step = b'', self.RATE // 10 * 2
+                    start, sent = time.monotonic(), 0
+                    while True:
+                        if not left:
+                            try:
+                                left = self.queue.get_nowait()
+                            except Empty:
+                                pass
+                        chunk, left = left[:step], left[step:]
+                        pipe.write(chunk.ljust(step, b'\0'))
+                        sent += 1
+                        time.sleep(max(0, start + sent / 10 - time.monotonic()))
+            except BrokenPipeError:
+                pass
+
+
 class Nvidia(BaseHTTPRequestHandler):
     """Chooses an answer from the request, like a model that follows instructions."""
     def do_POST(self):
@@ -42,7 +87,9 @@ class Nvidia(BaseHTTPRequestHandler):
         text = last['content'] if isinstance(last['content'], str) else ''
         events = []
         first = next(m['content'] for m in reversed(messages) if m['role'] == 'user')
-        if 'Calculadora' in first:
+        if self.server.call and body.get('tools'):
+            events = [self.spoken(messages, first)]
+        elif 'Calculadora' in first:
             events = [self.calculator(messages)]
         elif body.get('tools') and last['role'] == 'user' and 'copiado' in text:
             events = [self.tools(('read_clipboard', {}))]
@@ -66,6 +113,24 @@ class Nvidia(BaseHTTPRequestHandler):
         for e in events + [{'delta': {}, 'finish_reason': 'stop'}]:
             self.wfile.write(f'data: {json.dumps({"choices": [e]})}\n\n'.encode())
         self.wfile.write(b'data: [DONE]\n\n')
+
+    def spoken(self, messages, first):
+        """Steps for each request of the call. Everything else gets a long answer, to be interrupted."""
+        turn = messages[max(i for i, m in enumerate(messages) if m['role'] == 'user'):]
+        done = [c['function']['name'] for m in turn for c in m.get('tool_calls', [])]
+        if 'calculadora' not in str(first).lower():
+            return {'delta': {'content': ' '.join(f'Esta é a frase número {i} de uma história bem comprida.' for i in range(1, 9))}}
+        if 'open_app' not in done:
+            return self.tools(('open_app', {'name': 'Calculadora'}))
+        if 'read_window' not in done or 'não encontrada' in str(turn[-1]['content']):
+            time.sleep(1.5)
+            return self.tools(('read_window', {'app': 'calc'}))
+        if 'type_text' not in done:
+            return self.tools(('type_text', {'app': 'calc', 'text': '12+30'}), ('press_keys', {'app': 'calc', 'keys': 'enter'}))
+        if done[-1] == 'press_keys':
+            return self.tools(('read_window', {'app': 'calc'}))
+        self.server.window = str(turn[-1]['content'])
+        return {'delta': {'content': 'O resultado da soma é ' + ('42.' if '42' in self.server.window else 'desconhecido.')}}
 
     def calculator(self, messages):
         done = [c['function']['name'] for m in messages for c in m.get('tool_calls', [])]
@@ -148,12 +213,113 @@ def real_claude():
     return next(p for p in options if p.is_file())
 
 
+def hold_call(output, mic, spoken, js, command, click, has, wait, check, shot, last):
+    talk = lambda: spoken.read_text()
+    phase = lambda: js("return document.querySelector('.call-stage')?.className.split(' ').pop()||''")
+    heard = lambda: js("return document.querySelector('.call-heard')?.textContent||''")
+    text = lambda: js("return document.querySelector('.call-stage')?.textContent||''")
+    window = lambda title: subprocess.run(['/usr/bin/xwininfo', '-name', title], capture_output=True, text=True).stdout
+    children = lambda name: [p for p in subprocess.run(['pgrep', '-af', name], capture_output=True, text=True).stdout.splitlines() if str(spoken.parent) in p]
+
+    def desktop(name):
+        subprocess.run(['/usr/bin/ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'x11grab', '-i', os.environ['DISPLAY'], '-frames:v', '1', str(output / f'{name}.png')], check=False)
+
+    js("localStorage.removeItem('orquestra-call')")
+    click('.call-button')
+    wait(lambda: has('.call-begin'), 'explanation')
+    shot('30-antes-da-chamada')
+    check('NVIDIA' in text() and not command('get_settings')['assistantMode'], 'The call explains what is shared before anything starts')
+    click('.call-begin')
+    wait(lambda: phase() == 'ready', 'listening', 40)
+    check(command('get_settings')['assistantMode'], 'Starting the call turns computer control on')
+    shot('31-pode-falar')
+    mic.say('Que horas são?')
+    wait(lambda: 'hora' in heard().lower(), 'transcription', 20)
+    wait(lambda: talk().strip(), 'spoken time', 20)
+    check(re.search(r'\d', talk()), 'A quick question is answered aloud')
+    wait(lambda: phase() == 'ready', 'quiet', 20)
+    mic.say('Abra a calculadora e calcule doze mais trinta.')
+    wait(lambda: 'calculadora' in heard().lower(), 'request', 20)
+    wait(lambda: 'IsViewable' in window('Chamada com o Atlas'), 'floating window', 25)
+    wait(lambda: 'resultado da soma' in talk(), 'spoken result', 40)
+    desktop('32-janela-flutuante')
+    m = last()
+    print('     ', heard(), [(t['name'], t['status']) for t in m['tools']], flush=True)
+    check('42' in m['text'] and all(t['status'] == 'done' for t in m['tools']) and 'Posso' not in talk(), 'Atlas uses another program by voice, without asking at each step')
+    wait(lambda: phase() == 'ready', 'quiet again', 20)
+    mic.say('Feche a calculadora.')
+    wait(lambda: phase() == 'confirm', 'question', 25)
+    wait(lambda: 'Posso fechar' in talk(), 'question aloud', 10)
+    time.sleep(1)
+    desktop('33-confirmacao')
+    height = re.search(r'Height: (\d+)', window('Chamada com o Atlas'))
+    check(height and int(height[1]) < 120, 'The floating window stays small')
+    shot('34-confirmacao')
+    wait(lambda: not js("return document.querySelector('.call-stage.speaking')"), 'end of question')
+    time.sleep(2.5)
+    check('IsViewable' in window('Calculadora'), 'Closing waits for an answer')
+    mic.say('Sim, pode fechar.')
+    wait(lambda: 'IsViewable' not in window('Calculadora'), 'calculator closes', 20)
+    check(last()['tools'][-1]['status'] == 'done', 'A spoken yes confirms')
+    wait(lambda: phase() == 'ready', 'quiet after closing', 20)
+    mic.say('Conte uma história bem comprida.')
+    wait(lambda: 'frase número 2' in talk(), 'long answer', 30)
+    mic.say('Pare!')
+    wait(lambda: talk().rstrip().endswith('[cala]') and phase() == 'ready', 'silence', 12)
+    time.sleep(1.5)
+    check('frase número 8' not in talk() and talk().rstrip().endswith('[cala]'), 'Saying stop interrupts the answer')
+    click('.call-round')
+    wait(lambda: phase() == 'muted' and not children('ffmpeg'), 'mute')
+    check(True, 'Mute really closes the microphone')
+    click('.call-round')
+    wait(lambda: phase() == 'ready', 'unmute', 30)
+    mic.say('Desligar a chamada.')
+    wait(lambda: not has('.call-stage') and not children('ffmpeg'), 'end', 20)
+    check('IsViewable' not in window('Chamada com o Atlas'), 'Ending by voice closes the microphone and the floating window')
+    shot('35-depois')
+    click('.call-button')
+    wait(lambda: phase() == 'ready' and children('ffmpeg'), 'second call', 30)
+    app = [int(p.split()[0]) for p in subprocess.run(['pgrep', '-af', 'debug/orquestra-ade'], capture_output=True, text=True).stdout.splitlines()]
+    app = [p for p in app if str(spoken.parent) in Path(f'/proc/{p}/environ').read_text(errors='ignore')]
+    os.kill(app[-1], 9)
+    wait(lambda: not children('ffmpeg'), 'microphone after a crash', 10)
+    check(True, 'If the app dies, nothing keeps listening')
+
+
+def live_call(js, command, click, has, wait, check, send, last, output):
+    wait(lambda: js("return [...document.querySelector('.agent-model').options].some(o=>o.value==='claude-code:sonnet')"), 'Claude option')
+    js("localStorage.removeItem('orquestra-call')")
+    click('.call-button')
+    wait(lambda: has('.call-begin'), 'explanation')
+    click('.call-begin')
+    wait(lambda: has('.call-stage.ready'), 'listening', 40)
+    check(command('list_profiles')[0]['connection'] == 'claude-code', 'The call puts Atlas on Claude')
+
+    def ask(text):
+        start = time.monotonic()
+        send(text)
+        wait(lambda: len(command('load_thread', {'agentId': 'sol'})) and last()['role'] == 'assistant' and command('load_thread', {'agentId': 'sol'})[-2]['text'] == text or has('.call-question'), 'answer', 60)
+        assert not has('.call-question'), 'Unexpected question: ' + js("return document.querySelector('.call-question').textContent")
+        m = last()
+        print(f'      {time.monotonic() - start:.0f} s', [(t['name'], t['status']) for t in m['tools']], m['text'][:300], flush=True)
+        return m
+
+    m = ask('Abra a Calculadora, calcule 12 vezes 34 nela e me diga o resultado que apareceu.')
+    check('408' in m['text'] and any(t['name'] in ('type_text', 'click_element', 'press_keys', 'click_point') and t['status'] == 'done' for t in m['tools']), 'Real Claude operates the Calculator')
+    m = ask('Abra o Editor de Texto e escreva nele: Reunião às 10h, não esqueça o café!')
+    seen = subprocess.run(['/usr/bin/xwininfo', '-root', '-tree'], capture_output=True, text=True).stdout
+    check('Reunião às 10h' in seen, 'Real Claude writes in the text editor')
+    subprocess.run(['/usr/bin/ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'x11grab', '-i', os.environ['DISPLAY'], '-frames:v', '1', str(output / '40-claude-real.png')], check=False)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--app', type=Path, default=ROOT / 'src-tauri/target/debug/orquestra-ade')
     p.add_argument('--output', type=Path, default=ROOT / 'work/smoke-assistente')
     p.add_argument('--calculator', action='store_true', help='Open the Calculator and operate it through accessibility.')
     p.add_argument('--claude', action='store_true', help='Drive the installed Claude Code CLI against a local stand-in for its API.')
+    p.add_argument('--call', action='store_true', help='Hold a whole voice call with synthetic speech and a silent stand-in for spd-say.')
+    p.add_argument('--live', action='store_true', help='With --call, let the real Claude subscription operate the programs.')
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     a, b, session, theme = port(), port(), None, None
@@ -200,7 +366,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='assistente-', dir=args.output) as temp, (args.output / 'driver.log').open('w') as log:
         env = {**os.environ, 'ORQUESTRA_DATA_DIR': temp + '/data'}
         fake = ThreadingHTTPServer(('127.0.0.1', 0), Nvidia)
-        fake.calls = []
+        fake.calls, fake.call = [], args.call
         env.pop('NVIDIA_API_KEY', None)
         env['ORQUESTRA_NIM_TEST_PORT'] = str(fake.server_port)
         Thread(target=fake.serve_forever, daemon=True).start()
@@ -222,6 +388,27 @@ exec "{real_claude()}" "$@"
 """)
             cli.chmod(0o700)
             env['HOME'] = str(home)
+        if args.call:
+            tools, spoken = Path(temp) / 'bin', Path(temp) / 'falado.txt'
+            tools.mkdir()
+            spoken.touch()
+            (tools / 'spd-say').write_text(f'''#!/usr/bin/python3
+import os, signal, sys, time
+pid = {str(tools / 'pid')!r}
+if '-C' in sys.argv:
+    try: os.kill(int(open(pid).read()), signal.SIGTERM)
+    except (OSError, ValueError): pass
+    open({str(spoken)!r}, 'a').write('[cala]\\n')
+else:
+    open(pid, 'w').write(str(os.getpid()))
+    open({str(spoken)!r}, 'a').write(sys.argv[-1] + '\\n')
+    time.sleep(len(sys.argv[-1]) / 15)
+    os.unlink(pid)
+''')
+            (tools / 'spd-say').chmod(0o700)
+            mic = Mic(temp + '/mic.wav')
+            mic.start()
+            env |= {'PATH': f"{tools}:{env['PATH']}", 'ORQUESTRA_TEST_AUDIO': temp + '/mic.wav'}
         driver = subprocess.Popen([os.environ['TAURI_DRIVER'], '--port', str(a), '--native-port', str(b), '--native-driver', os.environ['WEBKIT_WEBDRIVER']], cwd=ROOT, stdout=log, stderr=log, env=env)
         try:
             wait(lambda: http('GET', '/status'), 'driver')
@@ -294,9 +481,15 @@ exec "{real_claude()}" "$@"
                 check(out == '## Dev\nResposta do Claude.\n\n## Rita\nResposta do Claude.', 'Parallel agents deliver together to the next step')
                 shot('23-fluxo-entregue')
                 return
+            if args.live:
+                live_call(js, command, click, has, wait, check, send, last, args.output)
+                return
             wait(lambda: js("return [...document.querySelector('.agent-model').options].some(o=>o.value.startsWith('nim:'))"), 'NVIDIA option')
             fill('.agent-model', 'nim:' + MODEL)
             wait(lambda: command('list_profiles')[0]['connection'] == 'nim', 'Atlas on NVIDIA')
+            if args.call:
+                hold_call(args.output, mic, spoken, js, command, click, has, wait, check, shot, last)
+                return
             click('.settings-button')
             wait(lambda: has('.assistant-mode'), 'settings')
             click('.assistant-mode')

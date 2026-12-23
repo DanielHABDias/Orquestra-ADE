@@ -65,7 +65,7 @@ impl ToolService {
     }
 }
 pub fn approval_required(name: &str) -> bool {
-    matches!(
+    crate::assistant::always_asks(name).is_some() || matches!(
         name,
         "save_answer"
             | "delegate_agent"

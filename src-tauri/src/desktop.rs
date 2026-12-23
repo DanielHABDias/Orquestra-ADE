@@ -1,6 +1,21 @@
 // Direct actions are parsed only from the current user's text, never from tool output.
 use crate::profile::AgentProfile;
 use serde_json::{json, Value};
+const NO_APP: &str =
+    "Não identifiquei um aplicativo único. Peça “Liste os aplicativos” e use o nome exato.";
+const NO_WINDOW: &str = "Peça “Liste as janelas” e use o número da janela.";
+/// Direct commands. When Atlas can chain actions, a request such as "abra a calculadora e some"
+/// is not an error: it goes to the model.
+pub fn direct(
+    text: &str,
+    team: &[AgentProfile],
+    assisted: bool,
+) -> Result<Option<(&'static str, Value)>, String> {
+    match route(text, team) {
+        Err(e) if assisted && (e == NO_APP || e == NO_WINDOW) => Ok(None),
+        found => found,
+    }
+}
 pub fn route(text: &str, team: &[AgentProfile]) -> Result<Option<(&'static str, Value)>, String> {
     if let Some(args) = crate::reader::route(text)? {
         return Ok(Some(("atlas_reader", args)));
@@ -55,7 +70,7 @@ pub fn route(text: &str, team: &[AgentProfile]) -> Result<Option<(&'static str, 
                 .or_else(|| rest.strip_prefix("janela "))
                 .unwrap_or(rest);
             if window.parse::<u32>().is_err() {
-                return Err("Peça “Liste as janelas” e use o número da janela.".into());
+                return Err(NO_WINDOW.into());
             }
             return Ok(Some((
                 "desktop_windows",
@@ -87,7 +102,7 @@ pub fn route(text: &str, team: &[AgentProfile]) -> Result<Option<(&'static str, 
                 })
                 .collect();
             if found.len() != 1 {
-                return Err("Não identifiquei um aplicativo único. Peça “Liste os aplicativos” e use o nome exato.".into());
+                return Err(NO_APP.into());
             }
             return Ok(Some(("open_application", json!({"desktopId":found[0].0}))));
         }
@@ -160,6 +175,10 @@ mod tests {
             assert!(route(text, &team).unwrap().is_none())
         }
         assert!(route("maximize 123; ls", &team).is_err());
+        let both = "Abra a calculadora e calcule doze mais trinta";
+        assert!(direct(both, &team, false).is_err());
+        assert!(direct(both, &team, true).unwrap().is_none());
+        assert!(direct("Peça ao Desconhecido: oi", &team, true).is_err());
         assert!(route("Peça ao Desconhecido: oi", &team).is_err());
     }
 }

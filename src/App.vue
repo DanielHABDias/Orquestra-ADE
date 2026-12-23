@@ -8,6 +8,8 @@ import { checkConnections, choiceKey, cliReady, cliSigningIn, cliStatus, signInC
 import { connectionNames, PRINCIPAL_ID, teamOf, worksInFolder, type AgentProfile, type AppSettings } from "./domain";
 import Agents from "./Agents.vue";
 import Avatar from "./Avatar.vue";
+import { phaseLabels } from "./call";
+import CallStage from "./CallStage.vue";
 import Dialogs from "./Dialogs.vue";
 import Icon from "./Icon.vue";
 import Markdown from "./markdown";
@@ -17,6 +19,7 @@ import Settings from "./Settings.vue";
 import Skills from "./Skills.vue";
 import TeamPanel from "./TeamPanel.vue";
 import ToolCard from "./ToolCard.vue";
+import { callKey, useCall } from "./useCall";
 import Workflow from "./Workflow.vue";
 import logo from "./assets/app-icon-rounded.svg";
 
@@ -335,13 +338,25 @@ const teamSummary = (tools: { name: string; status: string }[]) => {
 };
 
 // ---------- voz, lembretes e rotinas ----------
-const settings = ref<AppSettings>({ assistantMode: false, shareHistory: false, speak: false, city: "", google: false });
-const handsFree = ref(false);
-const voiceState = ref("ready");
-const voiceLabels: Record<string, string> = {
-  ready: "Diga “Atlas” e o pedido", hearing: "Ouvindo…", thinking: "Entendendo…", wake: "Pode falar", speaking: "Falando…",
+const settings = ref<AppSettings>({ assistantMode: false, shareHistory: false, speak: false, city: "", google: false, trackApps: false, wakeOnly: false });
+const loadSettings = async () => {
+  settings.value = await invoke<AppSettings>("get_settings");
 };
-const speakNext = ref(false);
+const call = useCall(chat, () => settings.value, loadSettings, delegation);
+provide(callKey, call);
+const { active: inCall, intro: callIntro, phase: callPhase, say } = call;
+const callOpen = ref(true);
+const callStage = computed(() => isAtlas.value && (callIntro.value || (inCall.value && callOpen.value)));
+async function startCall() {
+  if (inCall.value) return (callOpen.value = true);
+  callOpen.value = true;
+  await call.open();
+}
+async function backToCall() {
+  callOpen.value = true;
+  go("chat");
+  if (!isAtlas.value) await chooseAgent(PRINCIPAL_ID);
+}
 const toasts = ref<{ id: number; title: string; text: string }[]>([]);
 let toastId = 0;
 function toast(title: string, text: string) {
@@ -349,58 +364,33 @@ function toast(title: string, text: string) {
   toasts.value.push({ id, title, text });
   setTimeout(() => (toasts.value = toasts.value.filter((t) => t.id !== id)), 12000);
 }
-const say = (text: string) => void invoke("speak", { text }).catch((e) => (error.value = String(e)));
-async function toggleHandsFree() {
-  const on = !handsFree.value;
-  try {
-    await invoke("listen", { on });
-    handsFree.value = on;
-    voiceState.value = "thinking";
-    if (!on) void invoke("stop_speaking");
-  } catch (e) {
-    error.value = String(e);
-  }
-}
 finished.add((id, message) => {
-  if (id === PRINCIPAL_ID && message.status === "completed" && (settings.value.speak || speakNext.value)) {
+  if (id === PRINCIPAL_ID && message.status === "completed" && settings.value.speak && !inCall.value) {
     const direct = message.tools?.length === 1 && !message.text ? message.tools[0].output : message.text;
     if (direct) say(direct);
   }
-  if (id === PRINCIPAL_ID) speakNext.value = false;
 });
 watch(
   () => stateOf(PRINCIPAL_ID),
   (state) => {
-    if (state === "waiting" && (handsFree.value || settings.value.speak)) say("Preciso da sua confirmação na tela.");
+    if (state === "waiting" && settings.value.speak && !inCall.value) say("Preciso da sua confirmação na tela.");
   },
 );
 const unlisten: UnlistenFn[] = [];
 onMounted(async () => {
   checkConnections();
   if (!desktop) return;
-  settings.value = await invoke<AppSettings>("get_settings");
+  await loadSettings();
   unlisten.push(
     await listen<{ kind: string; text: string; title: string; agentId: string; prompt: string }>("assistant", ({ payload }) => {
       if (payload.kind === "reminder") {
         toast("Lembrete", payload.text);
-        if (settings.value.speak || handsFree.value) say("Lembrete. " + payload.text);
+        if (settings.value.speak || inCall.value) say("Lembrete. " + payload.text, true);
       } else {
         const agent = profiles.value.find((p) => p.id === payload.agentId);
         toast("Rotina · " + payload.title, `${agent?.name ?? "Agente"} começou a trabalhar.`);
         void sendTo(payload.agentId, payload.prompt);
       }
-    }),
-    await listen<{ kind: string; text?: string }>("voice", ({ payload }) => {
-      if (payload.kind === "off") handsFree.value = false;
-      else if (payload.kind === "stop") {
-        voiceState.value = "ready";
-        if (threads[PRINCIPAL_ID].active) void stop(PRINCIPAL_ID);
-      } else if (payload.kind === "command" && payload.text) {
-        voiceState.value = "ready";
-        if (threads[PRINCIPAL_ID].active) return toast("Atlas ocupado", "Diga “Atlas, pare” para interromper o pedido atual.");
-        speakNext.value = true;
-        void sendTo(PRINCIPAL_ID, payload.text);
-      } else voiceState.value = payload.kind === "quiet" ? "ready" : payload.kind;
     }),
   );
 });
@@ -458,7 +448,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
         </span>
         <div class="conversation-actions">
           <button v-if="showsTeam" class="quiet-button team-toggle" :aria-pressed="teamOpen" @click="teamOpen = !teamOpen"><Icon name="users" /> Equipe</button>
-          <button v-if="isAtlas" class="quiet-button hands-free" :class="{ on: handsFree }" :aria-pressed="handsFree" :disabled="!desktop || mediaState !== 'idle'" title="Fale “Atlas” para chamar" @click="toggleHandsFree"><Icon name="mic" /> {{ handsFree ? "Ouvindo" : "Mãos livres" }}</button>
+          <button v-if="isAtlas && !callIntro" class="call-button" :class="{ on: inCall }" :disabled="!desktop || mediaState !== 'idle'" @click="startCall"><Icon name="phone" /> <span>{{ inCall ? "Em chamada" : "Iniciar chamada" }}</span></button>
           <select v-if="current && !current.draft" class="agent-model" aria-label="Modelo da conversa" :value="choiceKey(current)" :disabled="busy || profileWorking || mediaState !== 'idle' || !!attachment" @change="changeModel">
             <option v-for="choice in modelChoices" :key="choiceKey(choice)" :value="choiceKey(choice)">{{ choice.label }}</option>
           </select>
@@ -473,10 +463,12 @@ onUnmounted(() => unlisten.forEach((off) => off()));
 
       <div v-show="conversationOpen" class="conversation">
         <div class="conversation-main">
-          <section ref="thread" class="thread" :class="{ 'thread-empty': !messages.length }" aria-label="Conversa contínua do agente" :aria-busy="busy" @scroll="onScroll">
+          <CallStage v-if="callStage" v-model="settings" @chat="callOpen = false" @link="openLink" />
+          <section v-show="!callStage" ref="thread" class="thread" :class="{ 'thread-empty': !messages.length }" aria-label="Conversa contínua do agente" :aria-busy="busy" @scroll="onScroll">
             <div v-if="!messages.length && !loading" class="welcome">
               <Avatar class="hero-companion" :avatar="current?.avatar ?? 'ceramic'" :name="current?.name" />
               <h1>{{ isAtlas ? "Como posso ajudar?" : current?.name }}</h1>
+              <button v-if="isAtlas && !inCall" class="primary-button welcome-call" :disabled="!desktop" @click="startCall"><Icon name="phone" /> Falar com o Atlas</button>
               <p v-if="!isAtlas">{{ current?.description || current?.specialty }}</p>
               <div v-if="suggestions.length" class="suggestions"><button v-for="s in suggestions" :key="s" :disabled="!desktop" @click="suggest(s)">{{ s }}</button></div>
             </div>
@@ -500,8 +492,8 @@ onUnmounted(() => unlisten.forEach((off) => off()));
             </div>
           </section>
 
-          <footer class="composer-area">
-            <button v-if="!follow && messages.length" type="button" class="jump" @click="toEnd"><Icon name="chevron" /> Ir para o fim</button>
+          <footer v-show="!callIntro || !isAtlas" class="composer-area">
+            <button v-if="!follow && messages.length && !callStage" type="button" class="jump" @click="toEnd"><Icon name="chevron" /> Ir para o fim</button>
             <div v-if="desktop && current?.connection === 'claude-code' && !cliReady" class="notice connect-card">
               <span>{{ cliStatus }}</span>
               <button class="primary-button" :disabled="cliSigningIn" @click="signInClaude">{{ cliSigningIn ? "Aguardando o navegador…" : "Entrar com Claude" }}</button>
@@ -515,7 +507,6 @@ onUnmounted(() => unlisten.forEach((off) => off()));
               Revise as instruções e salve o perfil para ativar este agente.
               <button class="quiet-button" @click="editProfile(current)">Revisar perfil</button>
             </div>
-            <div v-if="handsFree && isAtlas" class="voice-strip" :class="voiceState" role="status"><i></i>{{ voiceLabels[voiceState] ?? voiceLabels.ready }}</div>
             <form class="composer" @submit.prevent="canSend && submit()">
               <div v-if="mentions.length" class="mentions" role="listbox" aria-label="Agentes">
                 <button v-for="p in mentions" :key="p.id" type="button" role="option" @click="mention(p.name)"><Avatar :avatar="p.avatar" aria-hidden="true" /><strong>{{ p.name }}</strong><small>{{ p.specialty || connectionNames[p.connection] }}</small></button>
@@ -537,7 +528,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
                   <div class="composer-input-actions">
                     <input ref="attachmentPicker" type="file" hidden accept=".txt,.md,.csv,.json,.log,.pdf,.png,.jpg,.jpeg" @change="attachFile" />
                     <button class="icon-button attach-button" type="button" aria-label="Anexar arquivo ou foto" title="Anexar arquivo ou foto" :disabled="!desktop || !idle || busy || engine !== 'local'" @click="attachmentPicker?.click()"><Icon name="paperclip" /></button>
-                    <button class="icon-button record-button" type="button" aria-label="Gravar áudio" title="Gravar áudio" :disabled="!desktop || !idle || handsFree" @click="toggleRecording"><Icon name="mic" /></button>
+                    <button class="icon-button record-button" type="button" aria-label="Gravar áudio" title="Gravar áudio" :disabled="!desktop || !idle || inCall" @click="toggleRecording"><Icon name="mic" /></button>
                     <span v-if="mediaState !== 'idle'" role="status">{{ { reading: "Lendo anexo…", starting: "Abrindo microfone…", recording: "Gravando…", transcribing: "Transcrevendo no computador…" }[mediaState] }}</span>
                     <small v-else-if="engine === 'mock'">Demonstração. As respostas são simuladas.</small>
                     <small v-else-if="current?.connection === 'claude-code'">{{ current.workspace && !isAtlas ? "Pode alterar arquivos na pasta de trabalho." : settings.assistantMode ? "Modo assistente. A conversa vai para a Anthropic." : "Envio ao Claude com confirmação a cada mensagem." }}</small>
@@ -557,6 +548,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
       </div>
     </main>
 
+    <button v-if="inCall && !(conversationOpen && callStage)" class="call-chip" :class="callPhase" @click="backToCall"><i></i>Em chamada · {{ phaseLabels[callPhase] }}</button>
     <Dialogs ref="dialogs" @edit="editProfile(current)" />
     <div class="toasts" role="status"><div v-for="t in toasts" :key="t.id" class="toast"><Icon name="clock" /><span><strong>{{ t.title }}</strong>{{ t.text }}</span><button class="icon-button" aria-label="Fechar aviso" @click="toasts = toasts.filter((x) => x.id !== t.id)"><Icon name="close" /></button></div></div>
   </div>

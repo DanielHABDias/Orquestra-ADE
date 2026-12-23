@@ -162,7 +162,7 @@ function connectionToggle(event: Event) {
     <h2 class="block-title">Assistente</h2>
     <div class="settings-group">
       <label class="setting">
-        <span><strong>Modo assistente</strong><small>O Atlas encadeia ações, usa o computador e delega sem pedir a cada mensagem. Seus pedidos, a conversa recente e os resultados vão para o provedor escolhido, Claude ou NVIDIA. Tela, arquivos, texto copiado e memórias continuam pedindo sua confirmação.</small></span>
+        <span><strong>Modo assistente</strong><small>O Atlas encadeia ações, usa o computador e delega sem pedir a cada mensagem. Seus pedidos, a conversa recente e os resultados vão para o provedor escolhido, Claude ou NVIDIA. Tela, arquivos, texto copiado e memórias continuam pedindo sua confirmação. Durante uma chamada de voz, janelas, tela, busca de arquivos e memórias ficam liberadas.</small></span>
         <span class="switch"><input type="checkbox" class="assistant-mode" :checked="settings.assistantMode" @change="toggle('assistant_mode', !settings.assistantMode)" /><span></span></span>
       </label>
       <p v-if="settings.assistantMode && !['nim', 'claude-code'].includes(atlas?.connection ?? '')" class="hint inset">
@@ -175,6 +175,14 @@ function connectionToggle(event: Event) {
       <label class="setting">
         <span><strong>Ler respostas em voz alta</strong><small>Usa a voz em português do Linux, sem internet.</small></span>
         <span class="switch"><input type="checkbox" :checked="settings.speak" @change="toggle('speak', !settings.speak)" /><span></span></span>
+      </label>
+      <label class="setting">
+        <span><strong>Chamada só com a palavra “Atlas”</strong><small>Na chamada, ele só responde quando você disser “Atlas”. Útil com outras pessoas por perto ou som ligado.</small></span>
+        <span class="switch"><input type="checkbox" class="wake-only" :checked="settings.wakeOnly" @change="toggle('call_wake', !settings.wakeOnly)" /><span></span></span>
+      </label>
+      <label class="setting">
+        <span><strong>Contar tempo de uso dos aplicativos</strong><small>Guarda neste computador só o nome do programa e os minutos. Depois pergunte “quanto tempo usei cada aplicativo?”.</small></span>
+        <span class="switch"><input type="checkbox" class="track-apps" :checked="settings.trackApps" @change="toggle('track_apps', !settings.trackApps)" /><span></span></span>
       </label>
       <label class="setting">
         <span><strong>Lembrar a conversa nos outros agentes</strong><small>Envia as últimas mensagens a cada pedido para agentes do ChatGPT, Claude e NVIDIA. Desligado, cada pedido vai sozinho.</small></span>

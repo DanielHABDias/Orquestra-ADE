@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Permissões mínimas da janela principal; sem shell, rede ou acesso a arquivos.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "Permissões mínimas da janela principal e da chamada; sem shell, rede ou acesso a arquivos.",
+  "windows": ["main", "call"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }
