@@ -71,58 +71,34 @@ const templates: (Partial<AgentProfile> & { hint: string })[] = [
       "Não reescreva tudo. Não aponte gosto pessoal como erro."),
   },
 ];
+const about = (p: AgentProfile) => [p.specialty || p.description, connectionNames[p.connection] ?? p.connection].filter(Boolean).join(" · ");
 </script>
 <template>
   <section class="page agents-page" aria-labelledby="agents-title">
     <header class="page-header">
-      <div><h1 id="agents-title">Agentes</h1><p>Quem trabalha com você e quem responde a quem.</p></div>
+      <div><h1 id="agents-title">Agentes</h1></div>
       <button class="primary-button" :disabled="!desktop" @click="emit('create', {})"><Icon name="plus" /> Novo agente</button>
     </header>
     <form class="creator" @submit.prevent="draft">
       <Icon name="spark" />
-      <input v-model="describe" maxlength="2000" aria-label="Descreva o agente" placeholder="Descreva um agente e o Atlas monta o perfil. Ex.: um social media que escreve no meu tom" />
+      <input v-model="describe" maxlength="2000" aria-label="Descreva o agente" placeholder="Descreva um agente e o Atlas monta para você" />
       <button class="primary-button" :disabled="drafting || !describe.trim()">{{ drafting ? "Montando…" : "Montar" }}</button>
     </form>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <div class="org">
-      <button v-if="atlas" class="agent-card atlas-card" @click="emit('open', atlas.id)">
-        <Avatar :avatar="atlas.avatar" :name="atlas.name" />
-        <span class="agent-identity"><strong>{{ atlas.name }}</strong><small>Assistente principal. Delega para todos abaixo.</small></span>
-      </button>
-      <p v-if="!leads.length" class="directory-empty">Seus agentes aparecem aqui. Comece por um modelo abaixo ou descreva o seu.</p>
-      <ul v-else class="org-leads">
-        <li v-for="p in leads" :key="p.id">
-          <div class="org-card">
-            <button class="agent-card" @click="emit('open', p.id)">
-              <Avatar :avatar="p.avatar" :name="p.name" />
-              <span class="agent-identity">
-                <strong>{{ p.name }}</strong>
-                <small>{{ p.specialty || p.description || "Sem especialidade" }}</small>
-              </span>
-              <i class="state-dot" :class="stateOf(p.id)"></i>
-            </button>
-            <div class="org-meta">
-              <span class="chip">{{ connectionNames[p.connection] ?? p.connection }}</span>
-              <span v-if="p.skillIds.length" class="chip">{{ p.skillIds.length }} skill(s)</span>
-              <span v-if="p.autoSubagents" class="chip">Cria subagentes</span>
-              <span v-if="p.workspace" class="chip">Pasta de trabalho</span>
-              <button class="icon-button" :aria-label="'Editar ' + p.name" @click="emit('edit', p)"><Icon name="settings" /></button>
-            </div>
-          </div>
-          <ul class="org-children">
-            <li v-for="c in children(p.id)" :key="c.id">
-              <button class="agent-card small" @click="emit('open', c.id)">
-                <Avatar :avatar="c.avatar" :name="c.name" />
-                <span class="agent-identity"><strong>{{ c.name }}</strong><small>{{ c.specialty }}</small></span>
-                <i class="state-dot" :class="stateOf(c.id)"></i>
-              </button>
-            </li>
-            <li><button class="quiet-button add-child" @click="emit('create', { parentId: p.id, connection: p.connection, model: p.model })"><Icon name="plus" /> Subagente</button></li>
-          </ul>
+    <ul v-if="leads.length" class="card-list">
+      <template v-for="p in leads" :key="p.id">
+        <li v-for="q in [p, ...children(p.id)]" :key="q.id" class="row-card" :class="{ child: q !== p }">
+          <button class="row-main agent-card" @click="emit('open', q.id)">
+            <Avatar :avatar="q.avatar" aria-hidden="true" />
+            <span class="agent-identity"><strong>{{ q.name }}</strong><small>{{ about(q) }}</small></span>
+          </button>
+          <i class="state-dot" :class="stateOf(q.id)"></i>
+          <button v-if="q === p" class="icon-button add-child" :aria-label="'Novo subagente de ' + p.name" title="Novo subagente" @click="emit('create', { parentId: p.id, connection: p.connection, model: p.model })"><Icon name="plus" /></button>
+          <button class="icon-button" :aria-label="'Editar ' + q.name" title="Editar" @click="emit('edit', q)"><Icon name="pencil" /></button>
         </li>
-      </ul>
-    </div>
-    <h2 class="block-title">Começar de um modelo</h2>
+      </template>
+    </ul>
+    <h2 class="block-title">Sugestões</h2>
     <div class="template-grid">
       <button v-for="{ hint, ...t } in templates" :key="t.name" class="template" @click="emit('create', t)">
         <Avatar :avatar="t.avatar!" aria-hidden="true" /><strong>{{ t.name }}</strong><small>{{ hint }}</small>

@@ -79,6 +79,14 @@ class Mic(Thread):
 
 class Nvidia(BaseHTTPRequestHandler):
     """Chooses an answer from the request, like a model that follows instructions."""
+    # Like the real service, keeps the connection open, and drops it when idle. The app must survive both.
+    protocol_version = 'HTTP/1.1'
+    timeout = .4
+
+    def setup(self):
+        self.server.connections = getattr(self.server, 'connections', 0) + 1
+        super().setup()
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.server.calls.append(body)
@@ -111,14 +119,17 @@ class Nvidia(BaseHTTPRequestHandler):
         elif 'Sua equipe entregou' in text:
             events = [{'delta': {'content': '# Roteiro final\n1. Gancho\n2. Três fatos\n3. Convite'}}]
         else:
-            time.sleep(1.5)
+            time.sleep(1)
             events = [{'delta': {'content': 'Entrega: ' + text[:50]}}]
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
+        self.send_header('Transfer-Encoding', 'chunked')
         self.end_headers()
+        send = lambda data: self.wfile.write(b'%x\r\n%s\r\n' % (len(data), data))
         for e in events + [{'delta': {}, 'finish_reason': 'stop'}]:
-            self.wfile.write(f'data: {json.dumps({"choices": [e]})}\n\n'.encode())
-        self.wfile.write(b'data: [DONE]\n\n')
+            send(f'data: {json.dumps({"choices": [e]})}\n\n'.encode())
+        send(b'data: [DONE]\n\n')
+        send(b'')
 
     def spoken(self, messages, first):
         """Steps for each request of the call. Everything else gets a long answer, to be interrupted."""
@@ -323,7 +334,7 @@ def daily_work(js, command, click, has, fill, wait, check, shot, send, settled, 
     wait(lambda: has('.assistant-mode'), 'settings')
     click('.assistant-mode')
     wait(lambda: command('get_settings')['assistantMode'], 'assistant mode')
-    click('.page-header button')
+    click('.atlas-nav')
     send('Demore no orçamento da cozinha')
     send('Primeiro da fila')
     send('Segundo da fila')
@@ -485,7 +496,7 @@ def long_talk(js, command, click, has, wait, check, shot, send, settled, last, r
     js(enter)
     wait(lambda: 'Rotinas' in js("return document.querySelector('.page h1')?.textContent||''") and not has('.palette[open]'), 'routines by keyboard')
     check(True, 'Ctrl+K goes anywhere from the keyboard')
-    click('.chat-nav')
+    click('.atlas-nav')
     send('Demore com o pedido interrompido')
     wait(lambda: has('.stop-button'), 'working')
     time.sleep(.5)
@@ -561,7 +572,7 @@ def owner_call(mic, spoken, js, click, has, wait, check, shot):
     wait(lambda: has('.forget-voice'), 'voiceprint: ' + js("return document.querySelector('.owner-voice').textContent"))
     shot('51-voz-aprendida')
     check(True, 'Three sentences teach the owner voice')
-    click('.page-header button')
+    click('.atlas-nav')
     js("localStorage.removeItem('orquestra-call')")
     click('.call-button')
     wait(lambda: has('.call-begin'), 'explanation')
@@ -843,7 +854,7 @@ with open({str(tools / 'voz.raw')!r}, 'ab', buffering=0) as f:
             click('.assistant-mode')
             wait(lambda: command('get_settings')['assistantMode'], 'assistant mode')
             shot('02-configuracoes')
-            click('.page-header button')
+            click('.atlas-nav')
             if args.calculator:
                 send('Calcule 7 vezes 8 na Calculadora')
                 asked = 0

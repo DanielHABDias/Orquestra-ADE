@@ -103,38 +103,31 @@ async function executeTool() {
       </button>
     </header>
       <h2>Memória de {{ current?.name }}</h2>
-    <p class="sheet-description">
-      Cada agente tem sua própria memória. Personalizar o nome, personagem ou
-      conexão não apaga sua história.
-    </p>
     <form class="memory-form" @submit.prevent="saveMemory">
-      <label for="memory-content">O que este agente deve lembrar?</label
+      <label for="memory-content" class="sr-only">O que este agente deve lembrar?</label
       ><textarea
         id="memory-content"
         v-model="memoryDraft"
         maxlength="2000"
         rows="3"
-        placeholder="Preferências, contexto e coisas importantes…"
+        placeholder="O que este agente deve lembrar?"
       ></textarea
       ><button
         class="primary-button"
         :disabled="!desktop || !memoryDraft.trim() || memoryWorking"
       >
-        {{ memoryWorking ? "Guardando…" : "Guardar lembrança"
-        }}<Icon name="plus" />
+        {{ memoryWorking ? "Guardando…" : "Guardar" }}
       </button>
     </form>
     <p v-if="memoryError" class="error" role="alert">{{ memoryError }}</p>
     <div class="memory-list">
-      <p class="section-label">
-        {{ memories.length }} LEMBRANÇA(S) GUARDADA(S)
+      <p v-if="memories.length" class="section-label">
+        {{ memories.length === 1 ? "1 lembrança" : `${memories.length} lembranças` }}
       </p>
       <div v-if="!memories.length" class="memory-empty">
-        <Icon name="book" />
-        <p>Você escolhe o que fica com este agente.</p>
+        <p>Nenhuma lembrança ainda</p>
       </div>
       <article v-for="note in memories" :key="note.id" class="memory-note">
-        <Icon name="spark" />
         <p>{{ note.content }}</p>
         <button
           class="icon-button"
@@ -163,11 +156,7 @@ async function executeTool() {
       </button>
     </div>
     <div class="privacy-note">
-      <Icon name="lock" />
-      <p>
-        Salva neste Linux e fora do Git.<br />As memórias não são
-        compartilhadas entre agentes.
-      </p>
+      <p>Só deste agente, guardada neste computador.</p>
     </div>
   </dialog>
 

@@ -10,7 +10,7 @@ import OwnerVoice from "./OwnerVoice.vue";
 import Icon from "./Icon.vue";
 const settings = defineModel<AppSettings>({ required: true });
 defineProps<{ theme: "auto" | "light" | "dark" }>();
-defineEmits<{ close: []; edit: []; workflows: []; memory: []; tools: []; diagnostics: []; theme: ["auto" | "light" | "dark"] }>();
+defineEmits<{ edit: []; memory: []; tools: []; diagnostics: []; theme: ["auto" | "light" | "dark"] }>();
 const themes = [["auto", "Sistema"], ["light", "Claro"], ["dark", "Escuro"]] as const;
 const { current, profiles, desktop, saveProfile, profileWorking } = useSharedChat();
 const atlas = computed(() => profiles.value.find((p) => p.id === PRINCIPAL_ID));
@@ -145,7 +145,6 @@ function connectionToggle(event: Event) {
   <section class="page settings-page" aria-labelledby="settings-title">
     <header class="page-header">
       <div><h1 id="settings-title">Ajustes</h1></div>
-      <button class="quiet-button" @click="$emit('close')">Voltar à conversa</button>
     </header>
 
     <h2 class="block-title">Conta Claude</h2>
@@ -164,39 +163,47 @@ function connectionToggle(event: Event) {
     <h2 class="block-title">Assistente</h2>
     <div class="settings-group">
       <label class="setting">
-        <span><strong>Modo assistente</strong><small>O Atlas encadeia ações, usa o computador e delega sem pedir a cada mensagem. Seus pedidos, a conversa recente e os resultados vão para o provedor escolhido, Claude ou NVIDIA. Tela, arquivos, texto copiado e memórias continuam pedindo sua confirmação. Durante uma chamada de voz, janelas, tela, busca de arquivos e memórias ficam liberadas.</small></span>
+        <span><strong>Modo assistente</strong><small>O Atlas age sem pedir a cada mensagem. Pedidos, conversa recente e resultados vão para o Claude ou a NVIDIA. Tela, arquivos, texto copiado e memórias pedem confirmação, mas tela, busca de arquivos e memórias ficam liberadas durante uma chamada.</small></span>
         <span class="switch"><input type="checkbox" class="assistant-mode" :checked="settings.assistantMode" @change="toggle('assistant_mode', !settings.assistantMode)" /><span></span></span>
       </label>
       <p v-if="settings.assistantMode && !['nim', 'claude-code'].includes(atlas?.connection ?? '')" class="hint inset">
-        O encadeamento de ações precisa do Claude ou do Nemotron. Escolha um deles no topo da conversa do Atlas. Com outros modelos, os comandos diretos continuam funcionando.
+        Escolha Claude ou Nemotron no topo da conversa do Atlas. Com outros modelos, só os comandos diretos funcionam.
       </p>
       <label class="setting">
-        <span><strong>Gmail e Google Agenda</strong><small>O Atlas consulta e-mails e compromissos pelo Claude, só para leitura. Precisa do modo assistente, de um modelo Claude e dos conectores do Google ligados na sua conta em claude.ai.</small></span>
+        <span><strong>Gmail e Google Agenda</strong><small>Só leitura, pelo Claude. Precisa do modo assistente e dos conectores do Google ligados em claude.ai.</small></span>
         <span class="switch"><input type="checkbox" class="google-access" :checked="settings.google" @change="toggle('claude_google', !settings.google)" /><span></span></span>
       </label>
+    </div>
+
+    <h2 class="block-title">Voz</h2>
+    <div class="settings-group">
       <label class="setting">
-        <span><strong>Ler respostas em voz alta</strong><small>Usa uma voz deste computador, sem internet.</small></span>
+        <span><strong>Ler respostas em voz alta</strong><small>Com uma voz deste computador.</small></span>
         <span class="switch"><input type="checkbox" :checked="settings.speak" @change="toggle('speak', !settings.speak)" /><span></span></span>
       </label>
       <label class="setting">
-        <span><strong>Chamada só com a palavra “Atlas”</strong><small>Na chamada, ele só responde quando você disser “Atlas”. Útil com outras pessoas por perto ou som ligado.</small></span>
+        <span><strong>Chamada só com a palavra “Atlas”</strong><small>Útil com outras pessoas por perto.</small></span>
         <span class="switch"><input type="checkbox" class="wake-only" :checked="settings.wakeOnly" @change="toggle('call_wake', !settings.wakeOnly)" /><span></span></span>
       </label>
       <OwnerVoice v-if="desktop" />
+    </div>
+
+    <h2 class="block-title">Neste computador</h2>
+    <div class="settings-group">
       <label class="setting">
-        <span><strong>Atalho Ctrl + Alt + A</strong><small>Chama o Atlas de qualquer programa. O aplicativo precisa estar aberto e a sessão ser X11.</small></span>
+        <span><strong>Atalho Ctrl + Alt + A</strong><small>Chama o Atlas de qualquer programa, com o aplicativo aberto.</small></span>
         <span class="switch"><input type="checkbox" class="hotkey" :checked="settings.hotkey" @change="toggle('hotkey', !settings.hotkey)" /><span></span></span>
       </label>
       <label class="setting">
-        <span><strong>Avisos do computador</strong><small>Quando você está em outro programa, avisa que um agente terminou ou precisa de você. O aviso não mostra o conteúdo.</small></span>
+        <span><strong>Avisos do computador</strong><small>Quando um agente termina ou precisa de você. Sem mostrar o conteúdo.</small></span>
         <span class="switch"><input type="checkbox" class="notify" :checked="settings.notify" @change="toggle('notify', !settings.notify)" /><span></span></span>
       </label>
       <label class="setting">
-        <span><strong>Contar tempo de uso dos aplicativos</strong><small>Guarda neste computador só o nome do programa e os minutos. Depois pergunte “quanto tempo usei cada aplicativo?”.</small></span>
+        <span><strong>Contar tempo de uso dos aplicativos</strong><small>Guarda só o nome do programa e os minutos, neste computador.</small></span>
         <span class="switch"><input type="checkbox" class="track-apps" :checked="settings.trackApps" @change="toggle('track_apps', !settings.trackApps)" /><span></span></span>
       </label>
       <label class="setting">
-        <span><strong>Lembrar a conversa nos outros agentes</strong><small>Envia as últimas mensagens a cada pedido para agentes do ChatGPT, Claude e NVIDIA. Desligado, cada pedido vai sozinho.</small></span>
+        <span><strong>Lembrar a conversa nos outros agentes</strong><small>Envia as últimas mensagens a cada pedido, inclusive para ChatGPT, Claude e NVIDIA.</small></span>
         <span class="switch"><input type="checkbox" :checked="settings.shareHistory" @change="toggle('share_history', !settings.shareHistory)" /><span></span></span>
       </label>
       <label class="setting">
@@ -268,7 +275,7 @@ function connectionToggle(event: Event) {
     <h2 class="block-title">Aparência</h2>
     <div class="settings-group">
       <div class="setting">
-        <span><strong>Tema</strong><small>“Sistema” acompanha o tema do computador.</small></span>
+        <span><strong>Tema</strong></span>
         <div class="segmented" role="group" aria-label="Tema"><button v-for="[id, name] in themes" :key="id" :aria-pressed="theme === id" @click="$emit('theme', id)">{{ name }}</button></div>
       </div>
     </div>
@@ -277,7 +284,6 @@ function connectionToggle(event: Event) {
     <div class="settings-group settings-list">
       <button class="nav-item edit-profile" :disabled="!current" @click="$emit('edit')"><Icon name="users" /> Editar perfil de {{ current?.name }}</button>
       <button class="nav-item memory-nav" @click="$emit('memory')"><Icon name="brain" /> Memória de {{ current?.name }}</button>
-      <button class="nav-item workflow-open" @click="$emit('workflows')"><Icon name="link" /> Fluxos</button>
       <button class="nav-item tools-nav" @click="$emit('tools')"><Icon name="cpu" /> Verificar ferramentas</button>
       <button class="nav-item diagnostics-button" @click="$emit('diagnostics')"><Icon name="refresh" /> Diagnóstico</button>
     </div>

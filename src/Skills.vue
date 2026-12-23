@@ -58,9 +58,9 @@ const remove = (id: string) =>
 <template>
   <section class="page skills-page" aria-labelledby="skills-title">
     <header class="page-header">
-      <div><h1 id="skills-title">Skills</h1><p>Instruções reutilizáveis que você liga nos agentes. Aceita o mesmo SKILL.md do Claude Code e do Codex.</p></div>
+      <div><h1 id="skills-title">Skills</h1><p>Instruções prontas para ligar nos agentes.</p></div>
       <input ref="picker" type="file" hidden multiple accept=".md,.txt" @change="importFiles" />
-      <button class="primary-button" :disabled="working || !desktop" @click="picker?.click()"><Icon name="plus" /> Importar SKILL.md</button>
+      <button class="primary-button" :disabled="working || !desktop" @click="picker?.click()"><Icon name="plus" /> Importar</button>
     </header>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div class="card-list">
@@ -69,7 +69,7 @@ const remove = (id: string) =>
           <strong>{{ s.name }}</strong>
           <small>{{ s.description }}</small>
         </button>
-        <span class="chip">{{ users(s.id).length ? users(s.id).join(", ") : "Sem agente" }}</span>
+        <span v-if="users(s.id).length" class="chip">{{ users(s.id).join(", ") }}</span>
         <template v-if="s.id.startsWith('lib-')">
           <button v-if="removing !== s.id" class="icon-button" :aria-label="'Remover ' + s.name" @click="removing = s.id"><Icon name="trash" /></button>
           <button v-else class="danger-button" @click="remove(s.id)">Remover</button>
@@ -80,7 +80,7 @@ const remove = (id: string) =>
     <h2 class="block-title">Procurar neste computador</h2>
     <form class="creator" @submit.prevent="discover">
       <Icon name="search" />
-      <input v-model="folder" aria-label="Pasta de skills" placeholder="Pasta com skills. Vazio procura nas do Claude Code e do Codex" />
+      <input v-model="folder" aria-label="Pasta de skills" placeholder="Pasta, ou vazio para as do Claude Code e do Codex" />
       <button class="primary-button discover" :disabled="working || !desktop">{{ working ? "Procurando…" : "Procurar" }}</button>
     </form>
     <template v-if="found">
@@ -93,6 +93,6 @@ const remove = (id: string) =>
         </article>
       </div>
     </template>
-    <p class="footnote"><Icon name="lock" /> O texto da skill segue junto das instruções para o provedor do agente. Skills não executam nada e não dão permissões.</p>
+    <p class="footnote">O texto da skill vai com as instruções para o provedor do agente. Ela não executa nada nem dá permissões.</p>
   </section>
 </template>

@@ -130,17 +130,17 @@ defineExpose({focus});
 <style scoped>
 .board{position:relative;min-width:0;background:var(--bg);overflow:hidden}
 .viewport{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain}
-.plane{position:relative;transform-origin:top left;background:radial-gradient(circle,color-mix(in srgb,var(--muted) 34%,transparent) 1px,transparent 1.2px) 0 0/20px 20px;user-select:none}
+.plane{position:relative;transform-origin:top left;background:radial-gradient(circle,color-mix(in srgb,var(--muted) 20%,transparent) 1px,transparent 1.2px) 0 0/24px 24px;user-select:none}
 .lines{position:absolute;inset:0;fill:none;pointer-events:none}
-.stroke,.preview{stroke:#a5aaa7;stroke-width:2}
+.stroke,.preview{stroke:#a5aaa7;stroke-width:1.5}
 .back .stroke{stroke:#c38a44;stroke-dasharray:5 4}
 .parcel{fill:var(--accent);stroke:var(--panel);stroke-width:1.5;pointer-events:all;cursor:pointer}.hit{pointer-events:stroke;stroke:transparent;stroke-width:18;cursor:pointer}
 .passed .stroke,.preview,.link-line:hover .stroke{stroke:var(--accent);stroke-width:3}
 .moving .stroke,.preview{stroke-dasharray:6 5;animation:flow 1s linear infinite}
 @keyframes flow{to{stroke-dashoffset:-22}}
-.card{position:absolute;width:180px;height:84px;--tone:#7684bf;touch-action:none}
-.start,.end{--tone:var(--accent)}.human{--tone:#c58838}.review{--tone:#9672ba}
-.face{display:flex;align-items:center;text-align:left;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;width:100%;height:100%;box-shadow:0 3px 10px #2426240b,0 1px 2px #2426240d;cursor:grab}
+.card{position:absolute;width:180px;height:84px;--tone:var(--accent);touch-action:none}
+.start,.end{--tone:var(--accent)}.human{--tone:#c58838}
+.face{display:flex;align-items:center;text-align:left;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;width:100%;height:100%;cursor:grab}
 .face:active{cursor:grabbing}.face.fixed{cursor:pointer}
 .chosen .face,.running .face,.face:hover{box-shadow:0 0 0 2px var(--tone),0 6px 22px #151d2112}
 .glyph{display:grid;place-items:center;flex:none;width:34px;height:34px;background:color-mix(in srgb,var(--tone) 12%,transparent);color:var(--tone);border-radius:11px}
@@ -148,14 +148,14 @@ defineExpose({focus});
 .start .glyph svg{transform:rotate(90deg)}
 .copy{min-width:0}.copy>*{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .copy strong{font-size:13px}.copy small{margin-top:4px;color:var(--muted)}
-.port{position:absolute;padding:0;width:15px;height:15px;border:3px solid var(--tone);border-radius:50%;background:var(--panel);top:calc(50% - 7.5px);opacity:1}
+.port{position:absolute;padding:0;width:15px;height:15px;border:2px solid var(--tone);border-radius:50%;background:var(--panel);top:calc(50% - 7.5px);opacity:1}
 .inlet{left:-8px}.outlet{right:-8px}.sendback{top:auto;bottom:-8px;left:82px;border-color:#ca8030}
 .target,.port:enabled:hover{transform:scale(1.3);cursor:crosshair}
 .badge{position:absolute;bottom:-32px;left:0;width:100%;font-size:11px;color:var(--muted);text-align:center;font-weight:600}
 .failed .face{border:2px solid #d25048}.failed .badge{color:#d25048}.done .badge{color:var(--accent)}.waiting .badge{color:#c58838}.running .badge{color:var(--ink)}
 .empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;pointer-events:none;gap:8px;color:var(--muted);font-size:13px}
 .empty strong{color:var(--ink);font-size:17px}.empty svg{width:30px;height:30px;margin-bottom:6px}
-.zoom,.help{position:absolute;bottom:20px;left:18px;display:flex;gap:6px;align-items:center;border-radius:12px;background:var(--panel);border:1px solid var(--line);box-shadow:0 3px 12px #0001;padding:4px;font-size:12px}
+.zoom,.help{position:absolute;bottom:20px;left:18px;display:flex;gap:6px;align-items:center;border-radius:12px;background:var(--panel);box-shadow:var(--shadow);padding:4px;font-size:12px}
 .help{bottom:auto;top:12px;padding-left:12px}
 .zoom button,.help button{border:0;border-radius:8px;padding:6px;background:transparent}
 .zoom button:hover,.help button{background:var(--side)}

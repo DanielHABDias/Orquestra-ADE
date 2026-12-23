@@ -168,7 +168,7 @@ def exercise(server, check, wait, js, fill, click, send, settled, ready, command
             wait(lambda:js("return !!document.querySelector('.folder-revoke')"),'saved folder')
             click('.folder-revoke')
         wait(lambda:js("return document.querySelector('.folder-active').innerText.trim()==="+json.dumps(str(server.files) if grant else 'Nenhuma pasta autorizada')),'effective folder grant')
-        click('.settings-page .page-header button')
+        click('.atlas-nav')
         ready()
     folder(True)
     rename='Renomeie nota.txt para final.txt'

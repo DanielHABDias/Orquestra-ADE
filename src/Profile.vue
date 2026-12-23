@@ -92,13 +92,13 @@ function customAvatar(e: Event) {
     <header class="page-header">
       <div class="profile-heading">
         <Avatar :avatar="editing.avatar" aria-hidden="true" />
-        <div><h1 id="profile-title">{{ exists ? "Personalizar perfil" : "Criar agente" }}</h1><p>{{ editing.name || "Novo agente" }}</p></div>
+        <div><h1 id="profile-title">{{ editing.name || "Novo agente" }}</h1></div>
       </div>
       <button class="icon-button" aria-label="Fechar perfil" @click="emit('close')"><Icon name="close" /></button>
     </header>
     <form v-if="desktop" class="creator adjust" @submit.prevent="adjust">
       <Icon name="spark" />
-      <input v-model="request" maxlength="2000" aria-label="Descreva o que mudar" placeholder="Descreva o que mudar. Ex.: responda mais curto e sempre peça a fonte" />
+      <input v-model="request" maxlength="2000" aria-label="Descreva o que mudar" placeholder="Descreva o que mudar" />
       <button class="primary-button" :disabled="adjusting || !request.trim()">{{ adjusting ? "Ajustando…" : "Ajustar" }}</button>
     </form>
     <form class="profile-form" @submit.prevent="submit">
@@ -108,7 +108,7 @@ function customAvatar(e: Event) {
           <label>Nome<input id="profile-name" v-model="editing.name" maxlength="40" required placeholder="Como ele vai se chamar?" /></label>
           <label v-if="!principal">Especialidade<input v-model="editing.specialty" maxlength="80" /></label>
         </div>
-        <label>Descrição<textarea v-model="editing.description" maxlength="600" rows="2" placeholder="Quando chamar este agente. O Atlas usa isto para decidir a quem delegar."></textarea></label>
+        <label>Descrição<textarea v-model="editing.description" maxlength="600" rows="2" placeholder="Quando o Atlas deve chamar este agente"></textarea></label>
         <div class="avatar-catalog">
           <button v-for="choice in avatarChoices" :key="choice.id" type="button" :class="{ chosen: editing.avatar === choice.id }" :aria-label="`Personagem ${choice.name}`" :title="choice.name" @click="editing.avatar = choice.id">
             <Avatar :avatar="choice.id" />
@@ -118,7 +118,7 @@ function customAvatar(e: Event) {
       </fieldset>
 
       <fieldset>
-        <legend>Personalidade · AGENTS.md</legend>
+        <legend>Instruções</legend>
         <label><span class="sr-only">Instruções</span>
           <textarea id="profile-instructions" v-model="editing.instructions" class="code" rows="11" maxlength="24000" placeholder="# Papel&#10;Quem ele é.&#10;&#10;# Como trabalha&#10;Jeito, prioridades e passos.&#10;&#10;# Entrega&#10;O formato do resultado.&#10;&#10;# Limites&#10;O que não fazer."></textarea>
         </label>
@@ -205,7 +205,7 @@ function customAvatar(e: Event) {
         </template>
         <span class="grow"></span>
         <button class="primary-button save-profile" :disabled="profileWorking || !editing.name.trim()">
-          {{ profileWorking ? "Guardando…" : editing.draft ? "Salvar e ativar" : "Salvar perfil" }}
+          {{ profileWorking ? "Guardando…" : editing.draft ? "Salvar e ativar" : "Salvar" }}
         </button>
       </div>
     </form>

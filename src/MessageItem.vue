@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import Avatar from "./Avatar.vue";
 import CopyButton from "./CopyButton.vue";
 import type { Message } from "./domain";
 import Icon from "./Icon.vue";
 import Markdown from "./markdown";
 import ToolCard from "./ToolCard.vue";
 /** One message. Apart from the page so that an answer being written redraws only itself. */
-defineProps<{ message: Message; avatar: string; stopping: boolean; repeatable: boolean }>();
+defineProps<{ message: Message; stopping: boolean; repeatable: boolean }>();
 defineEmits<{ link: [string]; team: []; repeat: []; reuse: [Message] }>();
 const teamSummary = (tools: { name: string; status: string }[]) => {
   const list = tools.filter((a) => a.name === "subagent");
@@ -16,11 +15,10 @@ const teamSummary = (tools: { name: string; status: string }[]) => {
 <template>
   <article :id="'m-' + message.id" class="message" :class="message.role">
     <template v-if="message.role === 'assistant'">
-      <Avatar class="message-avatar" :avatar="avatar" aria-hidden="true" />
       <div class="message-body">
-        <template v-for="activity in message.tools ?? []" :key="activity.callId"><ToolCard v-if="activity.name !== 'subagent'" :activity="activity" /></template>
+        <div v-if="message.tools?.length" class="tool-list"><template v-for="activity in message.tools ?? []" :key="activity.callId"><ToolCard v-if="activity.name !== 'subagent'" :activity="activity" /></template></div>
         <button v-if="message.tools?.some((a) => a.name === 'subagent')" class="team-summary" @click="$emit('team')">
-          <Icon name="users" /> {{ teamSummary(message.tools) }} <span>Ver equipe</span>
+          <Icon name="users" /> {{ teamSummary(message.tools) }}
         </button>
         <div v-if="message.text" class="bubble-row">
           <Markdown class="message-text bubble" :text="message.text" @open="$emit('link', $event)" />

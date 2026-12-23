@@ -55,7 +55,7 @@ const moment = (stamp: number) => new Date(stamp * 1000).toLocaleString("pt-BR",
 <template>
   <section class="page routines-page" aria-labelledby="routines-title">
     <header class="page-header">
-      <div><h1 id="routines-title">Rotinas</h1><p>Tarefas que um agente faz sozinho no horário, com o aplicativo aberto. Também dá para pedir ao Atlas: “amanhã às 9h me pergunte se enviei o contrato”.</p></div>
+      <div><h1 id="routines-title">Rotinas</h1><p>Tarefas com horário, feitas com o aplicativo aberto.</p></div>
       <button class="primary-button new-routine" :disabled="!desktop" @click="edit()"><Icon name="plus" /> Nova rotina</button>
     </header>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -76,7 +76,7 @@ const moment = (stamp: number) => new Date(stamp * 1000).toLocaleString("pt-BR",
         <button class="primary-button">Salvar rotina</button>
       </div>
     </form>
-    <div v-if="!routines.length && !editing" class="empty"><Icon name="clock" /><p>Nenhuma rotina ainda. Crie uma para receber um resumo todo dia, por exemplo.</p></div>
+    <div v-if="!routines.length && !editing" class="empty"><p>Nenhuma rotina ainda</p></div>
     <div class="card-list">
       <article v-for="r in routines" :key="r.id" class="row-card">
         <Avatar :avatar="agent(r.agentId)?.avatar ?? 'puff'" aria-hidden="true" />
@@ -84,7 +84,7 @@ const moment = (stamp: number) => new Date(stamp * 1000).toLocaleString("pt-BR",
           <strong>{{ r.title }}</strong>
           <small>{{ agent(r.agentId)?.name }} · {{ when(r) }} · {{ r.enabled ? `próxima ${moment(r.nextRun)}` : r.lastRun ? `feita em ${moment(r.lastRun)}` : "desligada" }}</small>
         </button>
-        <button class="quiet-button" title="Executar agora" @click="sendTo(r.agentId, r.prompt)"><Icon name="play" /> Executar</button>
+        <button class="icon-button" :aria-label="'Executar ' + r.title + ' agora'" title="Executar agora" @click="sendTo(r.agentId, r.prompt)"><Icon name="play" /></button>
         <label class="switch"><input type="checkbox" :checked="r.enabled" :aria-label="'Ativar ' + r.title" @change="save({ ...r, enabled: !r.enabled })" /><span></span></label>
       </article>
     </div>

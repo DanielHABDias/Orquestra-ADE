@@ -107,7 +107,7 @@ function preview(agent: AgentProfile) {
   const last = threads[agent.id]?.messages.at(-1)?.text.slice(0, 300).replace(/[#*`>|_]/g, "").replace(/\s+/g, " ").trim();
   return last ? last.slice(0, 80) : agent.id === PRINCIPAL_ID ? "Pronto para ajudar" : agent.description || agent.specialty || "Sem mensagens";
 }
-const attention = computed(() => profiles.value.filter((p) => ["waiting", "failed", "unread"].includes(stateOf(p.id)) && p.id !== selectedId.value).length);
+const areas = [["agents", "Agentes", "users"], ["skills", "Skills", "book"], ["routines", "Rotinas", "clock"]] as const;
 function go(next: View) {
   openMenu.value = undefined;
   view.value = next;
@@ -181,6 +181,22 @@ const canSend = computed(
     (engine.value === "mock" || current.value.connection === "local" || remote.value) &&
     draft.value.length <= limit.value,
 );
+/** Where the conversation goes. Always on the model menu, and under the field while it matters. */
+const destination = computed(() => {
+  const profile = current.value;
+  if (engine.value === "mock") return "Demonstração. As respostas são simuladas.";
+  if (profile?.workspace && !isAtlas.value && worksInFolder(profile.connection)) return "Pode alterar arquivos na pasta de trabalho.";
+  if (profile?.connection === "claude-code") return settings.value.assistantMode ? "A conversa vai para a Anthropic." : "Envio ao Claude com confirmação a cada mensagem.";
+  if (profile?.connection === "nim") return settings.value.assistantMode ? "A conversa vai para a NVIDIA." : "Envio à NVIDIA com confirmação a cada mensagem.";
+  if (profile?.connection === "codex") return "Usa os limites da sua conta ChatGPT.";
+  return remote.value ? "API com cobrança separada." : "Roda neste computador.";
+});
+const note = computed(() => {
+  if (mediaState.value === "reading") return "Lendo anexo…";
+  if (mediaState.value === "starting") return "Abrindo microfone…";
+  const lasting = engine.value === "mock" || (!!current.value?.workspace && !isAtlas.value) || ["openai-api", "claude-api"].includes(current.value?.connection ?? "");
+  return lasting || !messages.value.length ? destination.value : "";
+});
 const modelChoices = useModelChoices(() => localModels.value, () => current.value);
 async function changeModel(event: Event) {
   const select = event.target as HTMLSelectElement;
@@ -238,7 +254,7 @@ async function submit() {
 }
 const suggestions = computed(() =>
   isAtlas.value
-    ? ["Bom dia", "Me lembre de beber água em 30 minutos", "O que tem na minha tela?", "Como está o computador?"]
+    ? ["Bom dia", "O que tem na minha tela?"]
     : [],
 );
 /** The request behind the last answer, unless it had a file, which is not kept whole. */
@@ -599,34 +615,20 @@ onUnmounted(() => unlisten.forEach((off) => off()));
 </script>
 <template>
   <div class="workspace" :class="{ dark }">
-    <nav class="rail" aria-label="Áreas do aplicativo">
-      <img class="app-logo" :src="logo" alt="Orquestra ADE" />
-      <button class="rail-item palette-open" title="Busca rápida (Ctrl+K)" @click="palette?.toggle()"><Icon name="search" /><span>Buscar</span></button>
-      <button class="rail-item chat-nav" :aria-current="view === 'chat' || view === 'profile' ? 'page' : undefined" @click="go('chat')"><Icon name="chat" /><span>Conversas</span><i v-if="attention" :aria-label="`${attention} com novidades`">{{ attention }}</i></button>
-      <button class="rail-item agents-nav" :aria-current="view === 'agents' ? 'page' : undefined" @click="go('agents')"><Icon name="users" /><span>Agentes</span></button>
-      <button class="rail-item flows-nav" @click="workflow?.open()"><Icon name="flow" /><span>Fluxos</span></button>
-      <button class="rail-item skills-nav" :aria-current="view === 'skills' ? 'page' : undefined" @click="go('skills')"><Icon name="book" /><span>Skills</span></button>
-      <button class="rail-item routines-nav" :aria-current="view === 'routines' ? 'page' : undefined" @click="go('routines')"><Icon name="clock" /><span>Rotinas</span></button>
-      <span class="grow"></span>
-      <button class="rail-item settings-button" :aria-current="view === 'settings' ? 'page' : undefined" :disabled="!idle" @click="go('settings')"><Icon name="settings" /><span>Ajustes</span></button>
-    </nav>
-    <div class="pane">
-    <aside v-show="view === 'chat' || view === 'profile'" class="sidebar">
+    <aside class="sidebar">
       <div class="sidebar-top">
-        <label class="sidebar-search"><Icon name="search" /><input v-model="search" type="search" aria-label="Buscar agentes e conversas" placeholder="Buscar" /></label>
-        <button class="round-button add-agent" type="button" aria-label="Novo agente" title="Novo agente" :disabled="!idle || !desktop" @click="editProfile()"><Icon name="plus" /></button>
+        <label class="sidebar-search"><Icon name="search" /><input v-model="search" type="search" aria-label="Buscar agentes e conversas" title="Ctrl+K busca em todo o aplicativo" placeholder="Buscar" /></label>
+        <button class="icon-button add-agent" type="button" aria-label="Novo agente" title="Novo agente" :disabled="!idle || !desktop" @click="editProfile()"><Icon name="plus" /></button>
       </div>
       <nav class="primary-navigation" aria-label="Assistentes e agentes">
         <section v-for="group in groups" :key="group.id" class="sidebar-group" :aria-labelledby="'sidebar-' + group.id">
-          <div class="sidebar-group-heading">
-            <h2 :id="'sidebar-' + group.id">{{ group.label }}</h2>
-          </div>
+          <h2 :id="'sidebar-' + group.id" class="sr-only">{{ group.label }}</h2>
           <ul v-if="group.rows.length" class="sidebar-roster">
             <li v-for="{ agent, child } in group.rows" :key="agent.id" class="sidebar-agent" :class="{ 'is-current': conversationOpen && selectedId === agent.id, child }" @focusout="leaveRow" @keydown.esc.stop="closeMenu">
               <div class="sidebar-agent-row">
                 <button class="sidebar-agent-link" :class="{ 'atlas-nav': agent.id === PRINCIPAL_ID }" :aria-current="conversationOpen && selectedId === agent.id ? 'page' : undefined" :disabled="!idle" @click="chooseAgent(agent.id)">
                   <span class="avatar-slot"><Avatar :avatar="agent.avatar" aria-hidden="true" /><i class="state-dot" :class="stateOf(agent.id)"></i></span>
-                  <span class="sidebar-agent-label"><span class="sidebar-agent-name"><strong>{{ agent.name }}</strong><em v-if="agent.specialty && agent.id !== PRINCIPAL_ID && !child">{{ agent.specialty }}</em></span><small :class="stateOf(agent.id)">{{ preview(agent) }}</small></span>
+                  <span class="sidebar-agent-label"><span class="sidebar-agent-name"><strong>{{ agent.name }}</strong></span><small :class="stateOf(agent.id)">{{ preview(agent) }}</small></span>
                 </button>
                 <button class="icon-button agent-more" type="button" :aria-label="'Opções de ' + agent.name" :aria-expanded="openMenu === agent.id" :aria-controls="'agent-options-' + agent.id" @click="openMenu = openMenu === agent.id ? undefined : agent.id"><Icon name="ellipsis" /></button>
               </div>
@@ -638,7 +640,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
               </div>
             </li>
           </ul>
-          <p v-else-if="group.id === 'agents' && !found.length" class="sidebar-empty">{{ search ? "Nenhum agente com esse nome." : "Crie um agente para dividir o trabalho." }}</p>
+          <p v-else-if="group.id === 'agents' && search && !found.length" class="sidebar-empty">Nada encontrado</p>
         </section>
         <section v-if="found.length" class="sidebar-group found-messages" aria-labelledby="sidebar-found">
           <div class="sidebar-group-heading"><h2 id="sidebar-found">Nas conversas</h2></div>
@@ -647,29 +649,29 @@ onUnmounted(() => unlisten.forEach((off) => off()));
           </button>
         </section>
       </nav>
+      <nav class="areas" aria-label="Áreas do aplicativo">
+        <button v-for="[id, name, icon] in areas" :key="id" class="nav-item" :class="id + '-nav'" :aria-current="view === id ? 'page' : undefined" @click="go(id)"><Icon :name="icon" />{{ name }}</button>
+        <button class="nav-item flows-nav" @click="workflow?.open()"><Icon name="flow" />Fluxos</button>
+        <button class="nav-item settings-button" :aria-current="view === 'settings' ? 'page' : undefined" :disabled="!idle" @click="go('settings')"><Icon name="settings" />Ajustes</button>
+      </nav>
     </aside>
 
     <Workflow ref="workflow" :agents="profiles.filter((p) => p.id !== PRINCIPAL_ID)" @closed="selectAgent(selectedId)" />
 
     <main class="main">
       <header v-if="conversationOpen" class="topbar">
-        <span class="conversation-identity">
-          <Avatar v-if="current" :avatar="current.avatar" aria-hidden="true" />
-          <span><span class="topbar-title">{{ current?.name ?? "Atlas" }}</span><small>{{ isAtlas ? "Assistente principal" : current?.specialty }}</small></span>
-        </span>
-        <div class="conversation-actions">
-          <button v-if="showsTeam" class="quiet-button team-toggle" :aria-pressed="teamOpen" @click="teamOpen = !teamOpen"><Icon name="users" /> Equipe</button>
-          <button v-if="isAtlas && !callIntro" class="call-button" :class="{ on: inCall }" :disabled="!desktop || mediaState !== 'idle'" @click="startCall"><Icon name="phone" /> <span>{{ inCall ? "Em chamada" : "Ligar" }}</span></button>
-          <select v-if="current && !current.draft" class="agent-model" aria-label="Modelo da conversa" :value="choiceKey(current)" :disabled="busy || profileWorking || mediaState !== 'idle' || !!attachment" @change="changeModel">
-            <option v-for="choice in modelChoices" :key="choiceKey(choice)" :value="choiceKey(choice)">{{ choice.label }}</option>
-          </select>
-        </div>
+        <span class="topbar-title">{{ current?.name ?? "Atlas" }}</span>
+        <select v-if="current && !current.draft" class="agent-model" aria-label="Modelo da conversa" :title="destination" :value="choiceKey(current)" :disabled="busy || profileWorking || mediaState !== 'idle' || !!attachment" @change="changeModel">
+          <option v-for="choice in modelChoices" :key="choiceKey(choice)" :value="choiceKey(choice)">{{ choice.label }}</option>
+        </select>
+        <button v-if="showsTeam" class="icon-button team-toggle" aria-label="Equipe" title="Equipe" :aria-pressed="teamOpen" @click="teamOpen = !teamOpen"><Icon name="users" /></button>
+        <button v-if="isAtlas && !callIntro" class="icon-button call-button" :class="{ on: inCall }" :aria-label="inCall ? 'Voltar à chamada' : 'Ligar para o Atlas'" :title="inCall ? 'Em chamada' : 'Ligar para o Atlas'" :disabled="!desktop || mediaState !== 'idle'" @click="startCall"><Icon name="phone" /></button>
       </header>
 
       <Agents v-if="view === 'agents'" @open="chooseAgent" @edit="editProfile" @create="editProfile" @close="go('chat')" />
       <Skills v-if="view === 'skills'" />
       <Routines v-if="view === 'routines'" />
-      <Settings v-if="view === 'settings'" v-model="settings" :theme="theme" @close="go('chat')" @edit="editProfile(current)" @workflows="workflow?.open()" @memory="dialogs?.memory()" @tools="dialogs?.tools()" @diagnostics="dialogs?.engine()" @theme="setTheme" />
+      <Settings v-if="view === 'settings'" v-model="settings" :theme="theme" @edit="editProfile(current)" @memory="dialogs?.memory()" @tools="dialogs?.tools()" @diagnostics="dialogs?.engine()" @theme="setTheme" />
       <Profile v-if="view === 'profile' && editing" :key="editing.id" :profile="editing" @close="go('chat')" @saved="profileSaved" @duplicate="duplicate" />
 
       <div v-show="conversationOpen" class="conversation">
@@ -680,15 +682,14 @@ onUnmounted(() => unlisten.forEach((off) => off()));
             <div v-if="!messages.length && !loading" class="welcome">
               <Avatar class="hero-companion" :avatar="current?.avatar ?? 'ceramic'" :name="current?.name" />
               <h1>{{ isAtlas ? "Como posso ajudar?" : current?.name }}</h1>
-              <button v-if="isAtlas && !inCall" class="primary-button welcome-call" :disabled="!desktop" @click="startCall"><Icon name="phone" /> Falar com o Atlas</button>
               <p v-if="!isAtlas">{{ current?.description || current?.specialty }}</p>
-              <div v-if="suggestions.length" class="suggestions"><button v-for="s in suggestions" :key="s" :disabled="!desktop" @click="suggest(s)">{{ s }}</button></div>
+              <div v-if="suggestions.length" class="suggestions"><button v-if="!inCall" class="by-voice" :disabled="!desktop" @click="startCall"><Icon name="phone" /> Falar por voz</button><button v-for="s in suggestions" :key="s" :disabled="!desktop" @click="suggest(s)">{{ s }}</button></div>
             </div>
             <div v-else ref="messageList" class="messages" role="log" aria-label="Mensagens">
               <button v-if="first || more" type="button" class="quiet-button earlier" @click="showEarlier">Mostrar mensagens anteriores</button>
               <template v-for="(message, i) in visible" :key="message.id">
               <p v-if="moments[i]" class="moment">{{ moments[i] }}</p>
-              <MessageItem :message="message" :avatar="current?.avatar ?? 'ceramic'" :stopping="stopping && message.status === 'streaming'" :repeatable="!!repeatable && first + i === messages.length - 1" @link="openLink" @team="showTeam" @repeat="repeat" @reuse="reuse" />
+              <MessageItem :message="message" :stopping="stopping && message.status === 'streaming'" :repeatable="!!repeatable && first + i === messages.length - 1" @link="openLink" @team="showTeam" @repeat="repeat" @reuse="reuse" />
               </template>
             </div>
           </section>
@@ -733,28 +734,19 @@ onUnmounted(() => unlisten.forEach((off) => off()));
                 <div class="composer-line">
                   <input ref="attachmentPicker" type="file" hidden accept=".txt,.md,.csv,.json,.log,.pdf,.png,.jpg,.jpeg" @change="attachFile" />
                   <button class="icon-button attach-button" type="button" aria-label="Anexar arquivo ou foto" title="Anexar arquivo ou foto" :disabled="!desktop || !idle || busy || engine !== 'local'" @click="attachmentPicker?.click()"><Icon name="plus" /></button>
-                  <textarea id="message" ref="composer" v-model="draft" :disabled="!desktop || loading || mediaState === 'recording' || mediaState === 'transcribing'" :maxlength="limit" rows="1" :placeholder="isAtlas ? 'Peça algo ou use @ para chamar agentes' : `Mensagem para ${current?.name ?? 'o agente'}`" @keydown="keydown" @paste="paste"></textarea>
+                  <textarea id="message" :title="isAtlas ? 'Use @ para chamar um agente' : undefined" ref="composer" v-model="draft" :disabled="!desktop || loading || mediaState === 'recording' || mediaState === 'transcribing'" :maxlength="limit" rows="1" :placeholder="isAtlas ? 'Peça algo ao Atlas' : `Mensagem para ${current?.name ?? 'o agente'}`" @keydown="keydown" @paste="paste"></textarea>
                   <button class="icon-button record-button" type="button" aria-label="Gravar áudio" title="Gravar áudio" :disabled="!desktop || !idle || inCall" @click="toggleRecording"><Icon name="mic" /></button>
                   <button v-if="generating" class="stop-button" type="button" :disabled="stopping" :aria-label="stopping ? 'Parando' : 'Parar'" title="Parar" @click="stop()"><span></span></button>
                   <button v-if="!generating || draft.trim()" class="send-button" type="submit" :disabled="!canSend" :aria-label="busy ? 'Colocar na fila' : 'Enviar mensagem'" :title="busy ? 'Colocar na fila' : undefined"><Icon name="arrow" /></button>
                 </div>
               </div>
             </form>
-            <p class="composer-note" role="status">
-              <template v-if="mediaState !== 'idle'">{{ { reading: "Lendo anexo…", starting: "Abrindo microfone…", recording: "Gravando…", transcribing: "Transcrevendo no computador…" }[mediaState] }}</template>
-              <template v-else-if="engine === 'mock'">Demonstração. As respostas são simuladas.</template>
-              <template v-else-if="current?.connection === 'claude-code'">{{ current.workspace && !isAtlas ? "Pode alterar arquivos na pasta de trabalho." : settings.assistantMode ? "Modo assistente. A conversa vai para a Anthropic." : "Envio ao Claude com confirmação a cada mensagem." }}</template>
-              <template v-else-if="current?.connection === 'nim'">{{ settings.assistantMode ? "Modo assistente. A conversa vai para a NVIDIA." : "Envio à NVIDIA com confirmação a cada mensagem." }}</template>
-              <template v-else-if="current?.connection === 'codex'">{{ current.workspace ? "Pode alterar arquivos na pasta de trabalho." : "Usa os limites da sua conta ChatGPT." }}</template>
-              <template v-else-if="remote">API com cobrança separada.</template>
-              <template v-else>Roda neste computador.</template>
-            </p>
+            <p v-if="note" class="composer-note" role="status">{{ note }}</p>
           </footer>
         </div>
         <TeamPanel v-if="teamOpen && showsTeam" @close="teamOpen = false" @open="chooseAgent" @link="openLink" @add="(p) => editProfile({ parentId: p.id, connection: p.connection, model: p.model })" />
       </div>
     </main>
-    </div>
 
     <button v-if="inCall && !(conversationOpen && callStage)" class="call-chip" :class="callPhase" @click="backToCall"><i></i>Em chamada · {{ phaseLabels[callPhase] }}</button>
     <Palette ref="palette" :commands="commands" :name-of="nameOf" @message="openFound" @ask="askAtlas" />

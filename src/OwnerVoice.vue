@@ -39,7 +39,7 @@ async function forget() {
   <div v-if="known.available" class="setting owner-voice">
     <span>
       <strong>Reconhecer minha voz</strong>
-      <small v-if="step < 0">{{ known.learned ? "O Atlas ignora outras vozes na chamada. Palavras muito curtas, como “sim”, não dão para comparar e são aceitas de qualquer pessoa." : "Leia três frases e o Atlas passa a ignorar outras vozes na chamada. A assinatura da voz fica só neste computador." }}</small>
+      <small v-if="step < 0">{{ known.learned ? "O Atlas ignora outras vozes. Palavras curtas, como “sim”, são aceitas de qualquer pessoa." : "Leia três frases e o Atlas ignora outras vozes. Fica só neste computador." }}</small>
       <template v-else>
         <small>Frase {{ step + 1 }} de 3. Clique em gravar e leia em voz alta. A gravação dura 5 segundos.</small>
         <q>{{ lines[step] }}</q>
@@ -53,7 +53,7 @@ async function forget() {
       </template>
       <template v-else>
         <button v-if="known.learned" class="quiet-button forget-voice" :disabled="active" @click="forget">Esquecer</button>
-        <button class="secondary-button learn-voice" :disabled="active" @click="step = 0; problem = ''">{{ known.learned ? "Ensinar de novo" : "Ensinar minha voz" }}</button>
+        <button class="secondary-button learn-voice" :disabled="active" @click="step = 0; problem = ''">{{ known.learned ? "Refazer" : "Ensinar" }}</button>
       </template>
     </span>
   </div>

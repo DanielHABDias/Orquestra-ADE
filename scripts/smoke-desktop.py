@@ -147,7 +147,7 @@ def main():
 
     def close_memory():
         click('.memory-sheet .sheet-header button')
-        click('.settings-page .page-header button')
+        click('.atlas-nav')
 
     def note(text):
         open_memory()
@@ -349,7 +349,7 @@ print(s.get_active_window().get_xid())"""
                 (args.output/'report.json').write_text(json.dumps(dict(status='passed',checks=checks,**metrics),ensure_ascii=False,indent=2))
                 return
             check(js("return document.title==='Orquestra ADE'&&!document.querySelector('.history-section')"), 'App is organized by agents, without recent conversations')
-            check(js("return document.querySelector('.topbar-title').textContent==='Atlas' && !!document.querySelector('.atlas-nav .character-ceramic') && !!document.querySelector('.rail .settings-button')"), 'Desktop opens with Atlas and Settings in the sidebar')
+            check(js("return document.querySelector('.topbar-title').textContent==='Atlas' && !!document.querySelector('.atlas-nav .character-ceramic') && !!document.querySelector('.sidebar .settings-button')"), 'Desktop opens with Atlas and Settings in the sidebar')
             http('POST', f'/session/{session}/window/rect', {'width': 760, 'height': 600})
             check(js("const box = document.querySelector('#message').getBoundingClientRect(); return box.bottom <= innerHeight && box.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth"), 'Composer is visible at the minimum native window size')
             screenshot('atlas-compact.png')
@@ -362,7 +362,7 @@ print(s.get_active_window().get_xid())"""
                 wait(lambda: js("return document.querySelector('.connection-settings dd')?.getClientRects().length"),'credential instructions visible')
                 time.sleep(.2)
                 screenshot('settings.png')
-            key_to('.settings-page .page-header button', '\ue007')
+            key_to('.atlas-nav', '\ue007')
             check(js("return !document.querySelector('.settings-page')"), 'Keyboard returns to the conversation')
             if args.with_model_switch:
                 wait(lambda: js("return [...document.querySelector('.agent-model').options].some(o=>o.value==='modelo-de-teste')"), 'Atlas catalog')
@@ -535,7 +535,7 @@ print(s.get_active_window().get_xid())"""
             click('.engine-option:nth-of-type(2)')
             if js("return document.querySelector('.engine-sheet').open"):
                 js("document.querySelectorAll('.engine-option')[1].click()")
-            click('.settings-page .page-header button')
+            click('.atlas-nav')
             send('Vamos organizar um projeto de escrita.')
             wait(lambda: js("return document.querySelector('.assistant .message-text')?.textContent.length>10"), 'mock streaming')
             click('.stop-button')

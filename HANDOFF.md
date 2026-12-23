@@ -8,7 +8,7 @@ Atualizado em 22/12/2026. Código, instalação e `main` estão na mesma versão
 - **Atlas**: comandos diretos, ferramentas em cadeia com Claude ou Nemotron, controle de janelas por acessibilidade e por imagem, câmera, notícias, energia, lembretes, pesquisa com fontes e delegação. Fila de pedidos, tarefas agendadas por conversa, troca de abas, Ctrl+Alt+A e avisos do sistema. Mexer o mouse interrompe a tarefa. Lê anexos longos, vê fotos e procura em mensagens antigas.
 - **Agentes**: `AGENTS.md`, skills importadas, subagentes visíveis, conversa em grupo, rotinas, fluxos com trabalho em paralelo, Claude e Codex em pasta de trabalho. Perfil ajustável por descrição, busca nas mensagens e exportação em Markdown.
 - **Desempenho**: histórico lido do disco aos poucos, resposta desenhada em lotes, conexões HTTP reaproveitadas. A versão instalada é a `release`; a `debug` serve aos testes. Medição em `scripts/smoke-assistente.py --bench`.
-- **Interface**: trilho de áreas, lista de agentes e conversa em balões, no estilo da Apple. Tema claro, escuro ou do sistema. Busca rápida com Ctrl+K, colar e arrastar arquivos, copiar e repetir mensagens, horários. Ver [design](docs/design.md).
+- **Interface**: barra lateral única, conversa sem caixas e listas agrupadas, no estilo da Apple. Tema claro, escuro ou do sistema. Busca rápida com Ctrl+K, colar e arrastar arquivos, copiar e repetir mensagens, horários. Ver [design](docs/design.md).
 
 Detalhes em [assistente](docs/assistente.md), [integrações](docs/integracoes-atlas.md), [arquitetura](docs/architecture.md), [fluxos](docs/fluxos.md) e [NVIDIA](docs/nim.md).
 

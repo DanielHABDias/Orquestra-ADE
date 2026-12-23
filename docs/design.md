@@ -2,11 +2,12 @@
 
 ## Direção
 
-Materiais, tipografia e controles seguem a linguagem da [Apple](https://developer.apple.com/design/human-interface-guidelines/): neutros claros, azul como cor de ação, listas agrupadas em cartões, botões em cápsula, interruptores verdes e barra superior translúcida. A organização se inspira no OpenBot, com desenho e código próprios: trilho de áreas à esquerda, lista de agentes com especialidade e última mensagem, e conversa em balões.
+Limpo, na linguagem da [Apple](https://developer.apple.com/design/human-interface-guidelines/): uma barra lateral, fundo branco, listas agrupadas sem sombra e uma só cor de destaque. A organização se inspira no OpenBot, com desenho e código próprios.
 
-- **Trilho** (`.rail`): Conversas, Agentes, Fluxos, Skills, Rotinas e Ajustes. O número em Conversas conta agentes com novidades.
-- **Painel** (`.pane`): folha arredondada sobre o fundo da janela. A lista de agentes só aparece em conversas e perfis.
-- **Cores**: variáveis no início de `src/style.css`. `--fill` recebe texto branco, `--accent` é para texto e contorno, `--call` é exclusivo da chamada.
+- **Barra lateral** (`.sidebar`): busca, conversas e, embaixo, Agentes, Skills, Rotinas, Fluxos e Ajustes. Fica visível em todas as telas.
+- **Conversa**: só a mensagem da pessoa tem balão. Cada ação do agente é uma linha discreta (`ToolCard.vue`) que abre com um clique. Vira cartão apenas quando espera uma resposta.
+- **Cores**: variáveis no início de `src/style.css`. `--group` é o fundo de listas e campos, `--fill` recebe texto branco, `--accent` é para texto e contorno, `--call` é da chamada.
+- **Antes de acrescentar algo à tela**: sombra só no que flutua, um botão azul por tela, descrição de uma linha e nada que já apareça em outro lugar.
 - **Tema**: Sistema, Claro ou Escuro em Ajustes → Aparência.
 
 Nome e personagem são editados no perfil da identidade selecionada.
