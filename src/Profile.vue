@@ -49,6 +49,23 @@ async function importSheet(event: Event) {
   if (text.length > 24000) profileError.value = "O arquivo passa de 24.000 caracteres.";
   else editing.value.instructions = text.trim();
 }
+const request = ref("");
+const adjusting = ref(false);
+/** Writes the change in the form. Nothing is kept until the person saves. */
+async function adjust() {
+  if (!request.value.trim() || adjusting.value) return;
+  adjusting.value = true;
+  profileError.value = "";
+  try {
+    const { name, specialty, description, instructions, skillIds } = await invoke<AgentProfile>("draft_agent", { description: request.value, current: editing.value });
+    Object.assign(editing.value, { name, instructions }, principal.value ? {} : { specialty, description, skillIds });
+    request.value = "";
+  } catch (cause) {
+    profileError.value = String(cause);
+  } finally {
+    adjusting.value = false;
+  }
+}
 async function submit() {
   const p = editing.value;
   for (const key of ["name", "specialty", "description"] as const) p[key] = p[key].trim();
@@ -79,6 +96,11 @@ function customAvatar(e: Event) {
       </div>
       <button class="icon-button" aria-label="Fechar perfil" @click="emit('close')"><Icon name="close" /></button>
     </header>
+    <form v-if="desktop" class="creator adjust" @submit.prevent="adjust">
+      <Icon name="spark" />
+      <input v-model="request" maxlength="2000" aria-label="Descreva o que mudar" placeholder="Descreva o que mudar. Ex.: responda mais curto e sempre peça a fonte" />
+      <button class="primary-button" :disabled="adjusting || !request.trim()">{{ adjusting ? "Ajustando…" : "Ajustar" }}</button>
+    </form>
     <form class="profile-form" @submit.prevent="submit">
       <fieldset>
         <legend>Identidade</legend>

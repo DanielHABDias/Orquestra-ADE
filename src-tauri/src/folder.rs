@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 const DENY: &str =
-    "Escolha uma pasta válida em Configurações → Pasta do Atlas. Acesso indisponível ou revogado.";
+    "Escolha uma pasta válida em Ajustes → Pasta do Atlas. Acesso indisponível ou revogado.";
 const BAD:&str="Use um nome simples de documento .txt, .md ou .csv na pasta autorizada, sem caminhos ou dados de acesso.";
 const IO: &str = "Documento indisponível, protegido ou destino já existente.";
 #[derive(Clone, Copy, PartialEq, Debug)]

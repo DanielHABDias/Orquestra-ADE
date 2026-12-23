@@ -17,7 +17,11 @@ pub const GOOGLE: &str = "claude_google";
 
 pub const APPS: &str = "track_apps";
 
-const TOOLS: [&str; 31] = [
+const TOOLS: [&str; 35] = [
+    "switch_tab",
+    "create_routine",
+    "list_routines",
+    "delete_routine",
     "forget_memory",
     "close_app",
     "app_usage",
@@ -108,6 +112,28 @@ async fn run(program: &str, args: &[&str]) -> Result<String, String> {
 pub enum When {
     Minutes(i64),
     At { day: i64, hour: i64, minute: i64 },
+    /// Next time that weekday comes, 0 for Sunday.
+    On { weekday: i64, hour: i64, minute: i64 },
+}
+/// "na sexta", "toda segunda-feira". A bare "segunda" may be an ordinal, so it needs help.
+fn day_of_week(word: &str, before: &str) -> Option<i64> {
+    let day = [
+        ("domingo", 0),
+        ("segunda", 1),
+        ("terça", 2),
+        ("terca", 2),
+        ("quarta", 3),
+        ("quinta", 4),
+        ("sexta", 5),
+        ("sábado", 6),
+        ("sabado", 6),
+    ]
+    .into_iter()
+    .find(|(name, _)| word == *name || word.strip_suffix("-feira") == Some(name))?
+    .1;
+    let sure = word.ends_with("-feira") || matches!(day, 0 | 6);
+    let led = ["na", "no", "nesta", "neste", "nessa", "próxima", "próximo", "toda", "todo"];
+    (sure || led.contains(&before)).then_some(day)
 }
 
 fn number(word: &str) -> Option<i64> {
@@ -159,7 +185,7 @@ pub fn parse_when(text: &str) -> Option<(String, When)> {
             .unwrap_or_default()
     };
     let mut used = vec![false; words.len()];
-    let (mut minutes, mut day, mut time) = (None, None, None);
+    let (mut minutes, mut day, mut time, mut weekday) = (None, None, None, None);
     let mut i = 0;
     while i < words.len() {
         let word = clean(i);
@@ -217,6 +243,14 @@ pub fn parse_when(text: &str) -> Option<(String, When)> {
         } else if word == "hoje" {
             day = Some(0);
             end = i + 1;
+        } else if let Some(n) = day_of_week(&word, &if i > 0 { clean(i - 1) } else { String::new() }) {
+            weekday = Some(n);
+            end = i + 1;
+            let mut back = i;
+            while back > 0 && matches!(clean(back - 1).as_str(), "na" | "no" | "nesta" | "neste" | "nessa" | "próxima" | "próximo" | "toda" | "todo") {
+                back -= 1;
+                used[back] = true;
+            }
         }
         if end > i {
             for flag in used.iter_mut().take(end.min(words.len())).skip(i) {
@@ -229,6 +263,14 @@ pub fn parse_when(text: &str) -> Option<(String, When)> {
     }
     let when = match (minutes, time, day) {
         (Some(n), _, _) if (1..=60 * 24 * 365).contains(&n) => When::Minutes(n),
+        (None, time, None) if weekday.is_some() => {
+            let (hour, minute) = time.unwrap_or((9, 0));
+            When::On {
+                weekday: weekday.unwrap_or(0),
+                hour,
+                minute,
+            }
+        }
         (None, Some((hour, minute)), day) => When::At {
             day: day.unwrap_or(-1),
             hour,
@@ -268,6 +310,20 @@ fn due(store: &MemoryStore, when: &When) -> Result<i64, String> {
         .map_err(|_| error)?;
     match when {
         When::Minutes(n) => Ok(now + n * 60),
+        When::On {
+            weekday,
+            hour,
+            minute,
+        } => {
+            let today: i64 = local_time(store, "%w").parse().map_err(|_| error)?;
+            let day = (weekday - today).rem_euclid(7);
+            let at = |day| When::At {
+                day,
+                hour: *hour,
+                minute: *minute,
+            };
+            due(store, &at(day)).or_else(|_| due(store, &at(day + 7)))
+        }
         When::At { day, hour, minute } => {
             let at = |offset: i64| -> Result<i64, String> {
                 db.query_row(
@@ -313,15 +369,7 @@ pub fn local_time(store: &MemoryStore, format: &str) -> String {
         .unwrap_or_default()
 }
 fn weekday(store: &MemoryStore) -> &'static str {
-    [
-        "domingo",
-        "segunda-feira",
-        "terça-feira",
-        "quarta-feira",
-        "quinta-feira",
-        "sexta-feira",
-        "sábado",
-    ][local_time(store, "%w").parse::<usize>().unwrap_or(0) % 7]
+    DAYS[local_time(store, "%w").parse::<usize>().unwrap_or(0) % 7]
 }
 pub fn now_text(store: &MemoryStore) -> String {
     format!(
@@ -402,6 +450,8 @@ pub fn route(original: &str) -> Option<(&'static str, Value)> {
         | "quais são meus lembretes"
         | "liste os lembretes"
         | "liste meus lembretes" => return Some(("list_reminders", json!({}))),
+        "minhas rotinas" | "quais são minhas rotinas" | "liste as rotinas"
+        | "liste minhas rotinas" => return Some(("list_routines", json!({}))),
         "bom dia" | "resumo do dia" | "meu dia" | "meu resumo do dia" => {
             return Some(("daily_brief", json!({})))
         }
@@ -536,6 +586,27 @@ pub fn route(original: &str) -> Option<(&'static str, Value)> {
                 "forget_memory",
                 json!({"fact":tail(prefix.chars().count())}),
             ));
+        }
+    }
+    for prefix in [
+        "vá para a aba ",
+        "vai para a aba ",
+        "vai pra aba ",
+        "volte para a aba ",
+        "volta para a aba ",
+        "volta pra aba ",
+        "troque para a aba ",
+        "troca para a aba ",
+        "troca pra aba ",
+        "abra a aba ",
+        "abre a aba ",
+    ] {
+        if let Some(site) = s.strip_prefix(prefix) {
+            let site = ["do ", "da ", "de "]
+                .iter()
+                .find_map(|p| site.strip_prefix(p))
+                .unwrap_or(site);
+            return Some(("switch_tab", json!({"site":site})));
         }
     }
     for prefix in ["feche o ", "feche a ", "fecha o ", "fecha a ", "feche ", "fecha "] {
@@ -691,6 +762,35 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             ),
         ),
         (
+            "switch_tab",
+            "Traz para a frente uma aba já aberta no navegador, pelo título ou site.",
+            object(json!({"site":text("Site ou parte do título, como 'YouTube'")}), json!(["site"])),
+        ),
+        (
+            "create_routine",
+            "Agenda uma tarefa para o Atlas ou um agente fazer sozinho depois, uma vez ou repetindo. Serve para retornos, como perguntar amanhã se algo foi feito. Funciona com o aplicativo aberto.",
+            object(
+                json!({
+                    "title":text("Nome curto"),
+                    "task":text("O que fazer na hora, escrito como um pedido completo que se explica sozinho"),
+                    "when":text("Primeira vez, em português: 'amanhã às 9h', 'na sexta às 15h', 'em 2 horas'"),
+                    "repeat":{"type":"string","enum":["once","daily","weekdays","weekly","interval"],"description":"interval repete no espaço de tempo dito em when, como 'em 30 minutos'"},
+                    "agent":text("Nome do agente da equipe. Vazio para o próprio Atlas"),
+                }),
+                json!(["title", "task", "when", "repeat"]),
+            ),
+        ),
+        (
+            "list_routines",
+            "Lista as rotinas e os retornos agendados.",
+            object(json!({}), json!([])),
+        ),
+        (
+            "delete_routine",
+            "Apaga uma rotina que o usuário pediu para cancelar.",
+            object(json!({"title":text("Nome da rotina")}), json!(["title"])),
+        ),
+        (
             "close_app",
             "Fecha um aplicativo aberto, como o botão de fechar da janela.",
             object(json!({"name":text("Nome do aplicativo")}), json!(["name"])),
@@ -797,7 +897,7 @@ async fn weather(store: &MemoryStore, city: &str) -> Result<String, String> {
         store
             .setting(CITY)
             .filter(|c| !c.is_empty())
-            .ok_or("Diga a cidade ou defina a sua em Configurações → Assistente.")?
+            .ok_or("Diga a cidade ou defina a sua em Ajustes → Assistente.")?
     } else {
         city.trim().chars().take(80).collect()
     };
@@ -1326,7 +1426,7 @@ fn track(store: &MemoryStore, seconds: i64) -> Option<()> {
 fn usage(store: &MemoryStore, day: &str) -> Result<String, String> {
     if store.setting(APPS).as_deref() != Some("1") {
         return Err(
-            "O tempo de uso está desligado. Ligue em Configurações → Assistente para começar a contar."
+            "O tempo de uso está desligado. Ligue em Ajustes → Assistente para começar a contar."
                 .into(),
         );
     }
@@ -1507,7 +1607,41 @@ pub async fn execute(
         "read_screen" => return screen().await,
         "look_camera" => return camera().await,
         "latest_news" => news().await?,
-        "navigate" | "close_app" => crate::pilot::Pilot::start()?.act(name, args).await?,
+        "create_routine" => create_routine(store, args)?,
+        "list_routines" => {
+            let list: Vec<_> = routines(store)?
+                .into_iter()
+                .filter(|r| r.enabled)
+                .map(|r| {
+                    let agent = store.profile(&r.agent_id).map(|p| p.name).unwrap_or_default();
+                    format!("- {} · {agent} · {} · próxima em {}", r.title, rhythm(&r.schedule), label(store, r.next_run))
+                })
+                .collect();
+            if list.is_empty() {
+                "Nenhuma rotina ligada.".into()
+            } else {
+                list.join("\n")
+            }
+        }
+        "delete_routine" => {
+            let wanted = arg(args, "title")?.to_lowercase();
+            let found: Vec<_> = routines(store)?
+                .into_iter()
+                .filter(|r| r.title.to_lowercase().contains(&wanted))
+                .collect();
+            match found.as_slice() {
+                [one] => {
+                    store
+                        .connect()?
+                        .execute("DELETE FROM routines WHERE id=?1", [&one.id])
+                        .map_err(|_| "Não foi possível apagar a rotina.")?;
+                    format!("Apaguei a rotina {}.", one.title)
+                }
+                [] => return Err("Não encontrei essa rotina.".into()),
+                _ => return Err("Há mais de uma rotina assim. Diga o nome completo.".into()),
+            }
+        }
+        "navigate" | "switch_tab" | "close_app" => crate::pilot::Pilot::start()?.act(name, args).await?,
         "app_usage" => usage(store, &optional("day"))?,
         "forget_memory" => {
             let wanted = arg(args, "fact")?.to_lowercase();
@@ -1676,7 +1810,34 @@ pub fn next_run(store: &MemoryStore, schedule: &str) -> Result<i64, String> {
         }
         return due(store, &When::Minutes(n));
     }
+    if kind == "once" {
+        let stamp: Option<i64> = store
+            .connect()?
+            .query_row(
+                "SELECT CASE WHEN ?1 GLOB '????-??-??T??:??' THEN CAST(strftime('%s',?1,'utc') AS INTEGER) END",
+                [value],
+                |r| r.get(0),
+            )
+            .map_err(|_| error)?;
+        let stamp = stamp.ok_or(error)?;
+        return if stamp + 60 > due(store, &When::Minutes(0))? {
+            Ok(stamp)
+        } else {
+            Err("Escolha um horário que ainda não passou.".into())
+        };
+    }
     let (hour, minute) = clock(value).ok_or(error)?;
+    if let Some(n) = kind.strip_prefix("weekly:") {
+        let weekday = n.parse().ok().filter(|n| (0..7).contains(n)).ok_or(error)?;
+        return due(
+            store,
+            &When::On {
+                weekday,
+                hour,
+                minute,
+            },
+        );
+    }
     if !matches!(kind, "daily" | "weekdays") {
         return Err(error.into());
     }
@@ -1705,6 +1866,91 @@ pub fn next_run(store: &MemoryStore, schedule: &str) -> Result<i64, String> {
         }
     }
     Ok(stamp)
+}
+
+const DAYS: [&str; 7] = [
+    "domingo",
+    "segunda-feira",
+    "terça-feira",
+    "quarta-feira",
+    "quinta-feira",
+    "sexta-feira",
+    "sábado",
+];
+fn rhythm(schedule: &str) -> String {
+    let (kind, value) = schedule.split_once(' ').unwrap_or((schedule, ""));
+    match kind {
+        "once" => "uma vez".into(),
+        "interval" => format!("a cada {value} minutos"),
+        "daily" => format!("todo dia às {value}"),
+        "weekdays" => format!("dias úteis às {value}"),
+        _ => {
+            let day = kind.strip_prefix("weekly:").and_then(|n| n.parse::<usize>().ok());
+            format!("toda semana, {} às {value}", day.and_then(|d| DAYS.get(d)).unwrap_or(&""))
+        }
+    }
+}
+/// A task said in the conversation becomes a routine, or a single follow-up.
+fn create_routine(store: &MemoryStore, args: &Value) -> Result<String, String> {
+    let when = arg(args, "when")?;
+    let (_, parsed) = parse_when(when)
+        .or_else(|| parse_when(&format!("às {when}")))
+        .ok_or("Não entendi o horário. Exemplo: “amanhã às 9h”.")?;
+    let first = due(store, &parsed)?;
+    let format = |pattern: &str, stamp: i64| -> Result<String, String> {
+        store
+            .connect()?
+            .query_row(
+                "SELECT strftime(?1,?2,'unixepoch','localtime')",
+                rusqlite::params![pattern, stamp],
+                |r| r.get(0),
+            )
+            .map_err(|_| "Horário inválido.".into())
+    };
+    let schedule = match args["repeat"].as_str().unwrap_or("once") {
+        "daily" => format("daily %H:%M", first)?,
+        "weekdays" => format("weekdays %H:%M", first)?,
+        "weekly" => format("weekly:%w %H:%M", first)?,
+        "interval" => match parsed {
+            When::Minutes(n) => format!("interval {n}"),
+            _ => return Err("Para repetir em intervalos, diga algo como “em 30 minutos”.".into()),
+        },
+        // Rounded up, so "em 1 minuto" is never already in the past.
+        _ => format("once %Y-%m-%dT%H:%M", first + 59)?,
+    };
+    let wanted = args["agent"].as_str().unwrap_or("").trim().to_lowercase();
+    let main = store.profile(crate::profile::PRINCIPAL_ID)?;
+    let agent = if wanted.is_empty() || wanted == main.name.to_lowercase() {
+        main
+    } else {
+        store
+            .profiles()?
+            .into_iter()
+            .find(|p| !p.draft && p.name.to_lowercase() == wanted)
+            .ok_or("Esse agente não existe na equipe.")?
+    };
+    let routine = Routine {
+        id: uuid::Uuid::new_v4().to_string(),
+        agent_id: agent.id,
+        title: arg(args, "title")?.chars().take(80).collect(),
+        prompt: arg(args, "task")?.chars().take(4000).collect(),
+        schedule,
+        enabled: true,
+        next_run: 0,
+        last_run: 0,
+    };
+    if crate::delegate::sensitive(&routine.prompt) {
+        return Err("A tarefa parece conter uma senha ou chave. Não guardo isso.".into());
+    }
+    let next = keep_routine(store, &routine)?;
+    Ok(format!(
+        "Agendei “{}” com {}, {}. {} {}.",
+        routine.title,
+        agent.name,
+        rhythm(&routine.schedule),
+        if routine.schedule.starts_with("once") { "Será em" } else { "Primeira vez em" },
+        label(store, next)
+    ))
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -1747,6 +1993,9 @@ fn routines(store: &MemoryStore) -> Result<Vec<Routine>, String> {
 }
 #[tauri::command]
 pub fn save_routine(routine: Routine, store: tauri::State<'_, MemoryStore>) -> Result<(), String> {
+    keep_routine(&store, &routine).map(|_| ())
+}
+fn keep_routine(store: &MemoryStore, routine: &Routine) -> Result<i64, String> {
     store.profile(&routine.agent_id)?;
     if routine.title.trim().is_empty()
         || routine.title.chars().count() > 80
@@ -1757,11 +2006,15 @@ pub fn save_routine(routine: Routine, store: tauri::State<'_, MemoryStore>) -> R
     {
         return Err("Preencha o nome e a tarefa da rotina.".into());
     }
-    let next = next_run(&store, &routine.schedule)?;
+    // One that already ran can be kept switched off.
+    let next = match next_run(store, &routine.schedule) {
+        Err(_) if !routine.enabled => routine.next_run,
+        other => other?,
+    };
     store.connect()?.execute("INSERT INTO routines(id,agent_id,title,prompt,schedule,enabled,next_run,last_run) VALUES(?1,?2,?3,?4,?5,?6,?7,0) ON CONFLICT(id) DO UPDATE SET agent_id=excluded.agent_id,title=excluded.title,prompt=excluded.prompt,schedule=excluded.schedule,enabled=excluded.enabled,next_run=excluded.next_run",
         rusqlite::params![routine.id, routine.agent_id, routine.title.trim(), routine.prompt.trim(), routine.schedule, routine.enabled, next])
         .map_err(|_| "Não foi possível guardar a rotina.")?;
-    Ok(())
+    Ok(next)
 }
 #[tauri::command]
 pub fn delete_routine(id: String, store: tauri::State<'_, MemoryStore>) -> Result<(), String> {
@@ -1787,23 +2040,39 @@ pub fn dismiss_reminder(id: i64, store: tauri::State<'_, MemoryStore>) -> Result
 #[tauri::command]
 pub fn get_settings(store: tauri::State<'_, MemoryStore>) -> Value {
     let on = |k| store.setting(k).as_deref() == Some("1");
-    json!({"assistantMode":on(MODE),"shareHistory":on(HISTORY),"speak":on("speak"),"google":on(GOOGLE),"trackApps":on(APPS),"wakeOnly":on("call_wake"),"city":store.setting(CITY).unwrap_or_default()})
+    json!({"assistantMode":on(MODE),"shareHistory":on(HISTORY),"speak":on("speak"),"google":on(GOOGLE),"trackApps":on(APPS),"wakeOnly":on("call_wake"),"notify":store.setting("notify").as_deref() != Some("0"),"hotkey":crate::summon::wanted(&store),"city":store.setting(CITY).unwrap_or_default()})
 }
 #[tauri::command]
 pub fn set_setting(
     key: String,
     value: String,
+    summon: tauri::State<'_, crate::summon::Summon>,
+    app: tauri::AppHandle,
     store: tauri::State<'_, MemoryStore>,
 ) -> Result<(), String> {
     let valid = match key.as_str() {
-        MODE | HISTORY | GOOGLE | APPS | "call_wake" | "speak" => matches!(value.as_str(), "0" | "1"),
+        MODE | HISTORY | GOOGLE | APPS | "call_wake" | "speak" | "notify" | "hotkey" => matches!(value.as_str(), "0" | "1"),
         CITY => value.chars().count() <= 80,
         _ => false,
     };
     if !valid {
         return Err("Configuração inválida.".into());
     }
-    store.set_setting(&key, value.trim())
+    store.set_setting(&key, value.trim())?;
+    if key == "hotkey" {
+        summon.follow(&app, &store);
+    }
+    Ok(())
+}
+/// Tells the desktop that an agent finished or needs an answer. Never includes the content.
+#[tauri::command]
+pub fn notify(title: String, text: String) {
+    let short = |t: String| t.chars().take(120).collect::<String>().replace(['<', '&'], " ");
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("notify-send")
+            .args(["--app-name=Orquestra ADE", "--", &short(title), &short(text)])
+            .status();
+    });
 }
 
 /// Claims due work once, so a restart or a second window never repeats it.
@@ -1829,10 +2098,15 @@ fn claim(store: &MemoryStore) -> Result<Vec<Value>, String> {
         .into_iter()
         .filter(|r| r.enabled && r.next_run <= now)
     {
-        let next = next_run(store, &r.schedule)?;
-        if db.execute("UPDATE routines SET next_run=?1,last_run=?2 WHERE id=?3 AND next_run=?4", rusqlite::params![next, now, r.id, r.next_run]).unwrap_or(0) == 1
-            // A run missed by more than an hour waits for the next occurrence.
-            && now - r.next_run < 3600
+        let once = r.schedule.starts_with("once");
+        let next = if once {
+            r.next_run
+        } else {
+            next_run(store, &r.schedule)?
+        };
+        if db.execute("UPDATE routines SET next_run=?1,last_run=?2,enabled=?5 WHERE id=?3 AND next_run=?4 AND enabled=1", rusqlite::params![next, now, r.id, r.next_run, !once]).unwrap_or(0) == 1
+            // A run missed by more than an hour waits for the next occurrence. A single one has no next.
+            && now - r.next_run < if once { 7 * 86_400 } else { 3600 }
         {
             events.push(
                 json!({"kind":"routine","agentId":r.agent_id,"title":r.title,"prompt":r.prompt}),
@@ -1913,6 +2187,12 @@ mod tests {
                 minute: 30
             }
         );
+        assert_eq!(
+            case("enviar o contrato na sexta às 15h"),
+            ("enviar o contrato".into(), When::On { weekday: 5, hour: 15, minute: 0 })
+        );
+        assert_eq!(case("feira no domingo").1, When::On { weekday: 0, hour: 9, minute: 0 });
+        assert_eq!(case("revisar a segunda parte às 8h").0, "revisar a segunda parte");
         assert!(parse_when("comprar pão").is_none());
         assert!(parse_when("às 99h").is_none());
     }
@@ -1983,6 +2263,31 @@ mod tests {
         assert!(
             next_run(&store, "weekdays 08:30").is_ok() && next_run(&store, "daily 25:00").is_err()
         );
+    }
+    #[test]
+    fn follow_ups_run_once_and_routines_come_from_a_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::open(dir.path().join("db")).unwrap();
+        let ask = |when: &str, repeat: &str| {
+            create_routine(&store, &json!({"title":format!("{repeat} x"),"task":"Pergunte se enviei","when":when,"repeat":repeat}))
+        };
+        assert!(ask("em 1 minuto", "once").unwrap().contains("uma vez"));
+        assert!(ask("na sexta às 15h", "weekly").unwrap().contains("sexta-feira às 15:00"));
+        assert!(ask("às 9h", "interval").is_err() && ask("em 2 minutos", "interval").is_err());
+        assert!(create_routine(&store, &json!({"title":"a","task":"b","when":"às 9h","agent":"Ninguém"})).is_err());
+        let list = routines(&store).unwrap();
+        assert_eq!(list.len(), 2);
+        let week = list.iter().find(|r| r.schedule == "weekly:5 15:00").unwrap();
+        assert!(week.next_run > 0);
+        store.connect().unwrap().execute("UPDATE routines SET next_run=next_run-90000 WHERE schedule LIKE 'once%'", []).unwrap();
+        assert_eq!(claim(&store).unwrap().len(), 1);
+        assert!(claim(&store).unwrap().is_empty());
+        let mut done = routines(&store).unwrap().into_iter().find(|r| r.schedule.starts_with("once")).unwrap();
+        assert!(!done.enabled && keep_routine(&store, &done).is_ok());
+        done.schedule = "once 2020-01-01T10:00".into();
+        done.enabled = true;
+        assert!(keep_routine(&store, &done).is_err());
+        assert_eq!(route("Vai pra aba do YouTube").unwrap().1["site"], "youtube");
     }
     #[test]
     fn encodes_images_and_addresses() {

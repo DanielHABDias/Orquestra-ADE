@@ -112,7 +112,7 @@ async fn key() -> Result<String, String> {
         Ok(k) if !k.is_empty() => Ok(k),
         result => environment_key().ok_or_else(|| {
             result.err().unwrap_or_else(|| {
-                "Salve a chave NVIDIA em Configurações → Conexões e credenciais.".into()
+                "Salve a chave NVIDIA em Ajustes → Conexões e credenciais.".into()
             })
         }),
     }

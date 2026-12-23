@@ -2,9 +2,14 @@
 
 ## Direção
 
-Chat e navegação com foco no conteúdo, inspirados na composição do [Grok](https://grok.com/) e na hierarquia/materialidade suave apresentados pela [Apple](https://www.apple.com/newsroom/2025/06/apple-introduces-a-delightful-and-elegant-new-software-design/). Os [companions do Grok em capturas públicas](https://www.tomsguide.com/ai/i-tried-groks-new-companion-feature-and-ive-never-felt-so-uncomfortable) e a referência visual enviada pelo criador orientam o uso de personagens pequenos e coloridos.
+Materiais, tipografia e controles seguem a linguagem da [Apple](https://developer.apple.com/design/human-interface-guidelines/): neutros claros, azul como cor de ação, listas agrupadas em cartões, botões em cápsula, interruptores verdes e barra superior translúcida. A organização se inspira no OpenBot, com desenho e código próprios: trilho de áreas à esquerda, lista de agentes com especialidade e última mensagem, e conversa em balões.
 
-O espaço de trabalho agora mostra assistente principal e agentes, sem lista de conversas recentes. Nome e personagem são editados no perfil da identidade selecionada. Temas claro/escuro e navegação recolhível permanecem disponíveis.
+- **Trilho** (`.rail`): Conversas, Agentes, Fluxos, Skills, Rotinas e Ajustes. O número em Conversas conta agentes com novidades.
+- **Painel** (`.pane`): folha arredondada sobre o fundo da janela. A lista de agentes só aparece em conversas e perfis.
+- **Cores**: variáveis no início de `src/style.css`. `--fill` recebe texto branco, `--accent` é para texto e contorno, `--call` é exclusivo da chamada.
+- **Tema**: Sistema, Claro ou Escuro em Ajustes → Aparência.
+
+Nome e personagem são editados no perfil da identidade selecionada.
 
 ## Catálogo de personagens
 

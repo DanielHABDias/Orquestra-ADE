@@ -95,7 +95,7 @@ pub async fn workflow_step(
         }
         if connection == "nim" && !crate::nim::registered().await {
             return Err(
-                "Cadastre a chave em Configurações → Conexões e credenciais → NVIDIA NIM.".into(),
+                "Cadastre a chave em Ajustes → Conexões e credenciais → NVIDIA NIM.".into(),
             );
         }
         let id = uuid::Uuid::new_v4().to_string();

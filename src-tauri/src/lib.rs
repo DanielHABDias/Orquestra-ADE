@@ -7,6 +7,7 @@ mod desktop;
 mod embedding;
 mod export;
 mod folder;
+mod guard;
 mod local;
 mod mcp;
 mod media;
@@ -19,6 +20,7 @@ mod remote;
 mod runtime;
 mod search;
 mod skills;
+mod summon;
 mod team;
 mod tools;
 mod voice;
@@ -236,6 +238,28 @@ async fn append_turn(
     Ok(())
 }
 #[tauri::command]
+async fn search_messages(
+    query: String,
+    store: State<'_, MemoryStore>,
+) -> Result<Vec<memory::Found>, String> {
+    memory_call(store.inner().clone(), move |s| s.search_messages(&query)).await
+}
+#[tauri::command]
+fn load_queue(
+    agent_id: String,
+    store: State<'_, MemoryStore>,
+) -> Result<Vec<memory::Waiting>, String> {
+    Ok(store.scoped(&agent_id)?.queue())
+}
+#[tauri::command]
+fn save_queue(
+    agent_id: String,
+    items: Vec<memory::Waiting>,
+    store: State<'_, MemoryStore>,
+) -> Result<(), String> {
+    store.scoped(&agent_id)?.set_queue(&items)
+}
+#[tauri::command]
 async fn list_memories(
     agent_id: String,
     store: State<'_, MemoryStore>,
@@ -402,6 +426,7 @@ pub fn run() {
         .manage(ToolService::default())
         .manage(media::Recorder::default())
         .manage(voice::Voice::default())
+        .manage(summon::Summon::default())
         .setup(|app| {
             let directory = std::env::var_os("ORQUESTRA_DATA_DIR")
                 .map(std::path::PathBuf::from)
@@ -409,6 +434,7 @@ pub fn run() {
             let memory = MemoryStore::open(directory.join("experience.sqlite3"))
                 .map_err(std::io::Error::other)?;
             assistant::start_clock(app.handle().clone(), memory.clone());
+            app.state::<summon::Summon>().follow(app.handle(), &memory);
             app.manage(memory);
             Ok(())
         })
@@ -444,6 +470,11 @@ pub fn run() {
             voice::learn_voice,
             voice::forget_voice,
             load_thread,
+            search_messages,
+            load_queue,
+            save_queue,
+            export::export_conversation,
+            assistant::notify,
             append_turn,
             list_memories,
             add_memory,
@@ -481,6 +512,7 @@ pub fn run() {
                 window.state::<RunManager>().cancel_all();
                 window.state::<media::Recorder>().cancel();
                 window.state::<voice::Voice>().stop();
+                window.state::<summon::Summon>().stop();
                 if let Some(pill) = window.app_handle().get_webview_window("call") {
                     let _ = pill.destroy();
                 }

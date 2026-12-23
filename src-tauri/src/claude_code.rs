@@ -23,7 +23,7 @@ use tokio::{
 
 const MISSING: &str =
     "Instale o Claude Code oficial, de code.claude.com/docs/en/setup, e verifique novamente.";
-const LOGIN: &str = "Entre com sua conta Claude em Configurações → Conexões e credenciais.";
+const LOGIN: &str = "Entre com sua conta Claude em Ajustes → Conexões e credenciais.";
 const UNKNOWN: &str =
     "O Claude Code não está usando uma assinatura Claude. Entre com a conta da assinatura.";
 const FAILED: &str = "O Claude não concluiu a tarefa. Confira o login e os limites da assinatura. Nenhuma API alternativa foi usada.";
@@ -189,6 +189,8 @@ fn model(profile: &AgentProfile) -> Result<&str, String> {
 #[derive(Default)]
 struct Progress {
     text: bool,
+    /// Stopped at the step limit, with work still to do.
+    cut: bool,
     end: Option<Result<String, String>>,
 }
 impl Progress {
@@ -210,11 +212,12 @@ impl Progress {
             }
             "result" if self.end.is_none() => {
                 let text = event["result"].as_str().unwrap_or("").trim();
+                self.cut = event["subtype"] == "error_max_turns";
                 self.end = Some(
                     if event["is_error"] == false && event["subtype"] == "success" {
                         Ok(text.into())
                     } else if event["subtype"] == "error_max_turns" {
-                        Err("Parei depois de muitas etapas. Diga se quer que eu continue.".into())
+                        Ok("Parei depois de várias etapas. Diga “continue” para eu seguir daqui.".into())
                     } else if text.is_empty() {
                         Err(FAILED.into())
                     } else {
@@ -453,7 +456,13 @@ pub async fn assist<F: FnMut(RunEvent) -> Result<(), ()>>(
             }
         }
         let text = progress.end.unwrap_or_else(|| Err(FAILED.into()))?;
-        Ok(if wrote { String::new() } else { text })
+        Ok(if !wrote {
+            text
+        } else if progress.cut {
+            format!("\n\n{text}")
+        } else {
+            String::new()
+        })
     };
     timeout(Duration::from_secs(1800), work)
         .await

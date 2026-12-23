@@ -78,7 +78,7 @@ O teste opcional `--with-codex` usa a conta ChatGPT para duas solicitações sin
 
 ## Claude pela assinatura
 
-Em **Configurações → Conta Claude**, escolha **Entrar com Claude** e conclua o login na página oficial. O app procura o CLI oficial em `~/.local/bin/claude`, no PATH e na cópia que o aplicativo Claude para Linux mantém em `~/.config/Claude/claude-code`. O CLI guarda a sessão. O Orquestra nunca lê arquivos de credenciais.
+Em **Ajustes → Conta Claude**, escolha **Entrar com Claude** e conclua o login na página oficial. O app procura o CLI oficial em `~/.local/bin/claude`, no PATH e na cópia que o aplicativo Claude para Linux mantém em `~/.config/Claude/claude-code`. O CLI guarda a sessão. O Orquestra nunca lê arquivos de credenciais.
 
 O login é conferido antes de cada pedido. Só vale a assinatura claude.ai. Chaves de API são recusadas e nada troca para outra conexão. O uso segue os [limites da conta](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
 

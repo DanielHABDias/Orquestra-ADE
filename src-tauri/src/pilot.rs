@@ -110,6 +110,8 @@ pub struct Pilot {
     pub approved: Vec<String>,
     pub current: String,
     pub image: Option<String>,
+    /// The person used the mouse. Nothing else is done in this request.
+    pub taken: bool,
 }
 /// What the user reads before allowing, and whether it always needs a fresh yes.
 pub struct Target {
@@ -136,6 +138,7 @@ impl Pilot {
             approved: Vec::new(),
             current: String::new(),
             image: None,
+            taken: false,
         })
     }
     async fn ask(&mut self, request: Value) -> Result<Value, String> {
@@ -150,6 +153,7 @@ impl Pilot {
             .map_err(|_| error)?
             .ok_or(error)?;
         let answer: Value = serde_json::from_str(&line).map_err(|_| error)?;
+        self.taken |= answer["taken"] == true;
         match answer["error"].as_str() {
             Some(e) => Err(e.into()),
             None => Ok(answer),
@@ -198,6 +202,9 @@ impl Pilot {
         })
     }
     pub async fn act(&mut self, name: &str, args: &Value) -> Result<String, String> {
+        if self.taken {
+            return Err("O usuário pegou o mouse. Não aja mais neste pedido: diga em uma frase o que falta e pergunte se deve continuar.".into());
+        }
         let answer = match name {
             "list_windows" => self.ask(json!({"do":"windows"})).await?,
             "read_window" => {
@@ -240,6 +247,7 @@ impl Pilot {
                     .await?
             }
             "navigate" => self.ask(json!({"do":"navigate","action":args["action"]})).await?,
+            "switch_tab" => self.ask(json!({"do":"tab","site":args["site"]})).await?,
             "close_app" => self.ask(json!({"do":"close","app":args["name"]})).await?,
             _ => return Err("Ação desconhecida.".into()),
         };

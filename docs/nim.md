@@ -4,7 +4,7 @@ Em 21/12/2026 a listagem pública de https://integrate.api.nvidia.com/v1/models 
 
 ## Uso controlado
 
-Confirme que a conta permite prototipagem e confira a cota no portal da NVIDIA. Use uma única chave autorizada. Em **Configurações → Conexões e credenciais → NVIDIA NIM**, cole a chave no campo mascarado e escolha **Salvar**. Para trocar, cole a nova chave e escolha **Substituir**. Para apagar, escolha **Remover** e confirme. O status informa apenas presença, sem validar a conta ou consumir cota.
+Confirme que a conta permite prototipagem e confira a cota no portal da NVIDIA. Use uma única chave autorizada. Em **Ajustes → Conexões e credenciais → NVIDIA NIM**, cole a chave no campo mascarado e escolha **Salvar**. Para trocar, cole a nova chave e escolha **Substituir**. Para apagar, escolha **Remover** e confirme. O status informa apenas presença, sem validar a conta ou consumir cota.
 
 O app usa o cofre padrão do Linux (Secret Service via libsecret e Python GI). Se estiver bloqueado ou indisponível, desbloqueie o cofre e clique em **Tentar novamente**. A interface não salva em arquivo ou banco. Instalações antigas que já definiram `NVIDIA_API_KEY` no ambiente ainda podem usar essa configuração quando não há chave no cofre. Remover do cofre não altera o ambiente nem revoga a chave no provedor.
 
@@ -31,7 +31,7 @@ O backend reserva o identificador da execução em `nim_actions` antes do efeito
 
 ## Aplicativos e documentos do Atlas
 
-Em **Configurações → Pasta do Atlas**, informe o caminho absoluto de uma pasta sua sob a pasta pessoal ou /tmp, sem componentes ocultos, links ou permissão de escrita para outros usuários ou grupo. Clique em **Autorizar pasta**. A concessão persiste no banco local do perfil. Autorizar outra pasta invalida a anterior. **Revogar acesso** cancela a concessão para novas operações, inclusive propostas que ainda aguardem execução. O histórico local permanece. A autorização se aplica a este ciclo Atlas/Nemotron. As ferramentas antigas de Qwen continuam com as próprias regras.
+Em **Ajustes → Pasta do Atlas**, informe o caminho absoluto de uma pasta sua sob a pasta pessoal ou /tmp, sem componentes ocultos, links ou permissão de escrita para outros usuários ou grupo. Clique em **Autorizar pasta**. A concessão persiste no banco local do perfil. Autorizar outra pasta invalida a anterior. **Revogar acesso** cancela a concessão para novas operações, inclusive propostas que ainda aguardem execução. O histórico local permanece. A autorização se aplica a este ciclo Atlas/Nemotron. As ferramentas antigas de Qwen continuam com as próprias regras.
 
 Com o Atlas e Nemotron, experimente “Abra o Caracteres, por favor”, “Liste a pasta autorizada”, “Localize nota”, “Leia nota.txt”, “Crie vazio.txt” e “Renomeie nota.txt para final.txt”. Confirme primeiro o envio do tipo de ação e seu estado, depois confira o alvo local antes de aprovar. O modelo não recebe os nomes ou conteúdos de arquivo nessas operações. Pedidos fora das frases reconhecidas podem seguir como chat comum. Confira a descrição do envio antes de aceitar.
 
@@ -53,6 +53,6 @@ Exec do atalho instalado, perfil XDG temporário e NVIDIA real. “Abra o Caract
 
 ## Revelação temporária
 
-Em **Configurações → Conexões e credenciais → NVIDIA NIM**, o olho ao lado da máscara mostra a chave salva no cofre por até dez segundos. Clique de novo, pressione Esc, mude o foco ou saia da tela para apagá-la da interface. A leitura é exclusiva da janela principal local em foco. O botão não lê a variável de ambiente. O conteúdo só aparece no elemento temporário da tela, sem armazenamento no estado reativo ou no histórico. Evite compartilhar a tela durante a exibição.
+Em **Ajustes → Conexões e credenciais → NVIDIA NIM**, o olho ao lado da máscara mostra a chave salva no cofre por até dez segundos. Clique de novo, pressione Esc, mude o foco ou saia da tela para apagá-la da interface. A leitura é exclusiva da janela principal local em foco. O botão não lê a variável de ambiente. O conteúdo só aparece no elemento temporário da tela, sem armazenamento no estado reativo ou no histórico. Evite compartilhar a tela durante a exibição.
 
 Validação com cofre GNOME isolado e dados sintéticos, inclusive após reabrir o aplicativo, registrada em `work/eye-test.log`.

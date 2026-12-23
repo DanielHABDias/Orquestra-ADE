@@ -10,6 +10,7 @@ import {
   type Message,
   type RunEvent,
   type RunRequest,
+  type Waiting,
 } from "./domain";
 
 interface Thread {
@@ -21,7 +22,9 @@ interface Thread {
   saving: boolean;
   unread: boolean;
   error: string;
-  queue: string[];
+  queue: Waiting[];
+  /** Waits for the person: after a stop, a failure or a restart. */
+  paused: boolean;
 }
 export type AgentState = "waiting" | "working" | "failed" | "unread" | "idle";
 
@@ -42,6 +45,7 @@ export function useChat() {
       unread: false,
       error: "",
       queue: [],
+      paused: false,
     });
   thread(PRINCIPAL_ID);
   const open = computed(() => threads[selectedId.value]);
@@ -93,10 +97,15 @@ export function useChat() {
     const t = thread(id);
     if (t.active || t.saving) return;
     const loaded = await invoke<Message[]>("load_thread", { agentId: id });
+    const waiting = t.loaded ? [] : await invoke<Waiting[]>("load_queue", { agentId: id }).catch(() => []);
     // A run may have started while the history was loading.
     if (t.active || t.saving) return;
     t.messages = loaded;
     t.loaded = true;
+    if (waiting.length && !t.queue.length) {
+      t.queue = waiting;
+      t.paused = true;
+    }
   }
   async function selectAgent(id: string) {
     const t = thread(id);
@@ -153,8 +162,33 @@ export function useChat() {
       t.saving = false;
     }
     if (answer) for (const listener of finished) listener(id, answer);
+    if (answer?.status !== "completed" && t.queue.length) t.paused = true;
+    advance(id);
+  }
+  function keepQueue(id: string) {
+    void invoke("save_queue", { agentId: id, items: thread(id).queue }).catch(() => {
+      thread(id).error = "Não consegui guardar a fila. Ela vale só enquanto o aplicativo estiver aberto.";
+    });
+  }
+  function unqueue(id: string, item: string) {
+    const t = thread(id);
+    const found = t.queue.find((q) => q.id === item);
+    t.queue = t.queue.filter((q) => q.id !== item);
+    if (!t.queue.length) t.paused = false;
+    keepQueue(id);
+    return found?.text ?? "";
+  }
+  function advance(id: string) {
+    const t = thread(id);
+    if (disposed || t.paused || t.active || t.saving) return;
     const next = t.queue.shift();
-    if (next && !disposed) void sendTo(id, next);
+    if (!next) return;
+    keepQueue(id);
+    void sendTo(id, next.text);
+  }
+  function resumeQueue(id: string) {
+    thread(id).paused = false;
+    advance(id);
   }
   async function requestStop(id: string, runId: string) {
     try {
@@ -179,7 +213,16 @@ export function useChat() {
     if (!desktop || disposed || !prompt || prompt.length > 8000 || !profiles.value.some((p) => p.id === id))
       return false;
     if (t.active || t.saving) {
-      if (t.queue.length < 5) t.queue.push(prompt);
+      if (attachment) {
+        t.error = "Espere a resposta terminar para enviar um anexo.";
+        return false;
+      }
+      if (t.queue.length >= 20) {
+        t.error = "A fila aceita até 20 pedidos.";
+        return false;
+      }
+      t.queue.push({ id: crypto.randomUUID(), text: prompt });
+      keepQueue(id);
       return true;
     }
     t.error = "";
@@ -199,8 +242,14 @@ export function useChat() {
     t.acknowledged = false;
     if (!t.loaded)
       try {
-        t.messages = await invoke<Message[]>("load_thread", { agentId: id });
+        const loaded = await invoke<Message[]>("load_thread", { agentId: id });
+        const waiting = await invoke<Waiting[]>("load_queue", { agentId: id });
+        t.messages = loaded;
         t.loaded = true;
+        if (waiting.length) {
+          t.queue = [...waiting, ...t.queue];
+          t.paused = true;
+        }
       } catch (cause) {
         t.active = null;
         t.error = String(cause);
@@ -249,10 +298,15 @@ export function useChat() {
     return true;
   }
   const send = (text: string, attachment?: { name: string; text: string }) =>
-    busy.value ? Promise.resolve(false) : sendTo(selectedId.value, text, attachment, engine.value);
-  async function stop(id = selectedId.value) {
+    loading.value ? Promise.resolve(false) : sendTo(selectedId.value, text, attachment, engine.value);
+  /** What was waiting stays there, paused. In a call, "pare" drops it too. */
+  async function stop(id = selectedId.value, drop = false) {
     const t = thread(id);
-    t.queue = [];
+    if (t.queue.length) {
+      if (drop) t.queue = [];
+      t.paused = !drop;
+      if (drop) keepQueue(id);
+    }
     if (!t.active || t.stopping) return;
     t.stopping = true;
     if (t.acknowledged) await requestStop(id, t.active.runId);
@@ -374,7 +428,7 @@ export function useChat() {
     desktop, profiles, selectedId, current, threads, messages, memories, generating, busy, stopping, loading, error,
     memoryError, memoryWorking, profileWorking, profileError, engine, localAvailable, localModels, probing, embedding,
     indexing, finished, stateOf, refreshMemory, refreshProfiles, probeLocal, chooseEngine, send, sendTo, stop,
-    selectAgent, saveProfile, deleteProfile, addMemory, deleteMemory, indexMemory, answerTool,
+    selectAgent, unqueue, resumeQueue, saveProfile, deleteProfile, addMemory, deleteMemory, indexMemory, answerTool,
   };
 }
 export const chatKey: InjectionKey<ReturnType<typeof useChat>> = Symbol("chat");

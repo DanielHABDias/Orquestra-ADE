@@ -25,6 +25,7 @@ if os.environ.get("XDG_SESSION_TYPE") == "x11":
     gi.require_version("Gdk", "3.0")
     gi.require_version("GdkX11", "3.0")
     from gi.repository import Gdk, GdkPixbuf, GdkX11, GLib, Wnck
+    os.environ["NO_AT_BRIDGE"] = "1"
 else:
     Wnck = None
 ACTIONABLE = {"push button", "button", "toggle button", "check box", "radio button", "menu item", "check menu item",
@@ -32,9 +33,114 @@ ACTIONABLE = {"push button", "button", "toggle button", "check box", "radio butt
               "slider", "switch", "table cell", "tree item", "icon", "password text", "document web", "paragraph"}
 SKIP = {"gnome-shell", "orquestra-ade", "orquestra ade", "mutter-x11-frames", "ibus-x11", "update-notifier"}
 SEARCH = re.compile(r"pesquis|busca|procur|localizar|endereço|filtr|search|address|find|filter|url", re.I)
+BROWSER = re.compile(r"firefox|chrom|brave|edge|opera|vivaldi|epiphany|librewolf|zen", re.I)
 PLAIN = re.compile(r"calculator|calculadora|text-editor|texteditor|editor de texto|gedit", re.I)
 elements = {}
 view = {}
+
+
+class Taken(ValueError):
+    """The person is using the mouse, and theirs wins. Same rule as OpenUltron's Pilot."""
+
+    def __init__(self):
+        super().__init__("Você usou o mouse, então parei.")
+
+
+def pointer():
+    return None if Wnck is None else Gdk.Display.get_default().get_default_seat().get_pointer().get_position()[1:]
+
+
+def moved(since, far=40):
+    here = pointer()
+    return bool(here and since) and abs(here[0] - since[0]) + abs(here[1] - since[1]) > far
+
+
+def wait_turn():
+    """Acts only with the mouse at rest. A person who keeps moving it stops the task."""
+    last, still, calm = pointer(), time.monotonic(), 0.12
+    end = still + 6
+    while last and time.monotonic() - still < calm:
+        time.sleep(0.03)
+        if moved(last, 3):
+            last, still, calm = pointer(), time.monotonic(), 0.8
+        if time.monotonic() > end:
+            raise Taken()
+
+
+class Mark:
+    """A ring where Atlas is about to act, so the person can follow it. Clicks pass through."""
+
+    def __init__(self):
+        gi.require_version("Gtk", "3.0")
+        gi.require_foreign("cairo")
+        import cairo
+        from gi.repository import Gtk
+        self.gtk, self.size, self.age = Gtk, 72, 0.0
+        self.window = w = Gtk.Window(type=Gtk.WindowType.POPUP)
+        visual = w.get_screen().get_rgba_visual()
+        if visual is None or not w.get_screen().is_composited():
+            raise ValueError("Sem transparência.")
+        w.set_visual(visual)
+        w.set_app_paintable(True)
+        w.set_accept_focus(False)
+        w.set_default_size(self.size, self.size)
+        w.connect("draw", self.draw, cairo)
+        w.realize()
+        w.input_shape_combine_region(cairo.Region())
+
+    def draw(self, _, c, cairo):
+        c.set_operator(cairo.OPERATOR_SOURCE)
+        c.set_source_rgba(0, 0, 0, 0)
+        c.paint()
+        middle = self.size / 2
+        for radius, alpha, width in ((8 + 22 * (1 - self.age), 0.95, 4), (6, 0.8, 0)):
+            c.arc(middle, middle, radius, 0, 6.2832)
+            c.set_source_rgba(1, 0.45, 0.1, alpha)
+            if width:
+                c.set_line_width(width)
+                c.stroke()
+            else:
+                c.fill()
+
+    def show(self, x, y):
+        w, start = self.window, time.monotonic()
+        w.move(int(x - self.size / 2), int(y - self.size / 2))
+        w.show()
+        while self.age < 1:
+            self.age = min(1.0, (time.monotonic() - start) / 0.3)
+            w.queue_draw()
+            while self.gtk.events_pending():
+                self.gtk.main_iteration()
+            time.sleep(0.015)
+        self.age = 0.0
+        w.hide()
+        Gdk.Display.get_default().sync()
+
+
+mark = None
+
+
+def show_mark(x, y):
+    """Only a courtesy: failing to draw never blocks the action."""
+    global mark
+    if mark is False or Wnck is None:
+        return
+    try:
+        mark = mark or Mark()
+        mark.show(x, y)
+    except Exception:
+        mark = False
+
+
+def show_on(item, window):
+    """GTK 4 programs report positions that mean nothing, so the ring needs a sane one."""
+    box = call(lambda: Atspi.Component.get_extents(item.get_component_iface(), Atspi.CoordType.SCREEN))
+    real = twin("", window) if Wnck else None
+    if box and real and box.width > 0:
+        x, y, width, height = real.get_client_window_geometry()
+        px, py = box.x + box.width // 2, box.y + box.height // 2
+        if (box.x, box.y) != (0, 0) and x < px < x + width and y < py < y + height:
+            show_mark(px, py)
 
 
 class Hand:
@@ -117,6 +223,7 @@ class Hand:
         caps = lights.value & 1
         if caps:
             self.tap(0xFFE5)
+        start, typed = pointer(), 0
         try:
             while symbols:
                 # As many characters as the unused keys can hold at once.
@@ -132,6 +239,9 @@ class Hand:
                 if missing:
                     self.lend(missing)
                 for s in symbols[:count]:
+                    typed += 1
+                    if typed % 10 == 0 and moved(start):
+                        raise Taken()
                     self.tap(s)
                 symbols = symbols[count:]
                 self.give_back()
@@ -144,6 +254,8 @@ class Hand:
         self.t.XTestFakeMotionEvent(self.d, -1, int(x), int(y), 0)
         self.sync(0.03)
         for _ in range(times):
+            if moved((x, y)):
+                raise Taken()
             self.t.XTestFakeButtonEvent(self.d, button, 1, 0)
             self.t.XTestFakeButtonEvent(self.d, button, 0, 0)
             self.sync(0.02)
@@ -362,6 +474,7 @@ def click(key):
     item, role, name, _, _ = element(key)
     if role == "password text":
         raise ValueError("Campos de senha ficam com você.")
+    show_on(item, element(key)[4])
     count = call(item.get_n_actions, 0)
     names = [call(lambda: item.get_action_name(i), "").lower() for i in range(count)]
     for wanted in ("click", "press", "activate", "jump", "toggle", "select", "open"):
@@ -397,6 +510,7 @@ def type_text(key, target, text, replace):
     item, role, name, app, window = element(key)
     if role == "password text":
         raise ValueError("Campos de senha ficam com você.")
+    show_on(item, window)
     editor = call(item.get_editable_text_iface)
     if editor is not None:
         if replace and call(lambda: Atspi.EditableText.set_text_contents(editor, text), False):
@@ -504,6 +618,7 @@ def point(x, y, double, right):
     source = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), view["real"].get_xid())
     if call(lambda: source.get_origin()[1:], None) != (view["x"], view["y"]):
         raise ValueError("A janela mudou de lugar. Use look_window de novo.")
+    show_mark(px, py)
     hand().click(px, py, 3 if right else 1, 2 if double else 1)
     time.sleep(0.4)
     return {"text": f"Cliquei em {name or 'um ponto da janela'}."}
@@ -535,6 +650,82 @@ def navigate(action):
     return press("", "+".join([*parts, key]))
 
 
+def tabs(window):
+    """Open tabs of a browser, without going into the page."""
+    pending, found, seen, deadline = [window], [], 0, time.monotonic() + 2
+    while pending and seen < 1500 and time.monotonic() < deadline:
+        item = pending.pop()
+        seen += 1
+        role = call(item.get_role_name, "")
+        if role == "page tab":
+            found.append(item)
+        elif role != "document web":
+            for i in range(min(call(item.get_child_count, 0), 150)):
+                child = call(lambda: item.get_child_at_index(i))
+                if child:
+                    pending.append(child)
+    return found
+
+
+def switch_tab(site):
+    """Brings forward a tab that is already open, found by its title. Idea from OpenUltron's switch_to_tab."""
+    wanted = re.sub(r"^(https?://)?(www\.)?", "", (site or "").strip().lower()).split("/")[0]
+    wanted = wanted if " " in wanted else wanted.split(".")[0]
+    if len(wanted) < 2:
+        raise ValueError("Diga qual aba.")
+    for w in stack():
+        if BROWSER.search(title(w)) and wanted in w.get_name().lower():
+            activate(w)
+            return {"text": f"A aba {w.get_name()} está na frente."}
+    names = []
+    for app, window in windows():
+        if not BROWSER.search(app):
+            continue
+        for tab in tabs(window):
+            name = call(tab.get_name, "") or ""
+            names.append(name)
+            if wanted not in name.lower():
+                continue
+            real = twin(app, window)
+            activate(real)
+            parent = call(tab.get_parent)
+            index = call(tab.get_index_in_parent, -1)
+            chosen = call(lambda: tab.do_action(0), False) \
+                or call(lambda: Atspi.Selection.select_child(parent.get_selection_iface(), index), False)
+            time.sleep(0.4)
+            if chosen and wanted in (screen().get_active_window() or real).get_name().lower():
+                return {"text": f"Fui para a aba {name}."}
+    if names:
+        raise ValueError("Não achei essa aba. Abertas: " + "; ".join(n[:60] for n in names[:20]) + ".")
+    for w in stack():
+        if BROWSER.search(title(w)) and leaf_through(w, wanted):
+            return {"text": f"Fui para a aba {w.get_name()}."}
+    raise ValueError("Não achei essa aba aberta. Use open_website.")
+
+
+def leaf_through(w, wanted):
+    """Browsers that hide their tabs from accessibility: one tab at a time, until the title matches or it comes back."""
+    activate(w)
+    first = last = w.get_name()
+    still, start = 0, pointer()
+    for _ in range(40):
+        if moved(start):
+            raise Taken()
+        hand().tap(KEYS["pagedown"], [MODS["ctrl"]])
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end and w.get_name() == last:
+            time.sleep(0.03)
+            screen()
+        now = w.get_name()
+        if wanted in now.lower():
+            return True
+        still = still + 1 if now == last else 0
+        if now == first or still == 2:
+            return False
+        last = now
+    return False
+
+
 def close(target):
     if not (target or "").strip():
         raise ValueError("Diga qual aplicativo fechar.")
@@ -555,6 +746,8 @@ for line in sys.stdin:
     try:
         request = json.loads(line)
         kind = request["do"]
+        if kind in ("click", "type", "press", "point", "scroll", "navigate", "tab"):
+            wait_turn()
         if kind == "windows":
             real = stack()
             rows = [f"{title(w)} · {w.get_name()}{' (minimizada)' if w.is_minimized() else ''}" for w in real] \
@@ -585,12 +778,14 @@ for line in sys.stdin:
             answer = scroll(request.get("app"), request.get("direction"), request.get("amount"))
         elif kind == "navigate":
             answer = navigate(request.get("action"))
+        elif kind == "tab":
+            answer = switch_tab(request.get("site"))
         elif kind == "close":
             answer = close(request.get("app"))
         else:
             answer = {"error": "Ação desconhecida."}
     except ValueError as error:
-        answer = {"error": str(error)}
+        answer = {"error": str(error), "taken": isinstance(error, Taken)}
     except Exception:
         answer = {"error": "O aplicativo não respondeu à acessibilidade."}
     print(json.dumps(answer, ensure_ascii=False), flush=True)

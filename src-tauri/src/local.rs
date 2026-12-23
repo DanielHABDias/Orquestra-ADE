@@ -127,7 +127,8 @@ pub(crate) fn with_history(store: &MemoryStore, profile: &AgentProfile, prompt: 
             } else {
                 "Você"
             };
-            format!("{who}: {}", m.text.chars().take(1500).collect::<String>())
+            let text: String = m.text.chars().take(1500).collect();
+            format!("{who}: {}", crate::guard::redact(&text))
         })
         .collect::<Vec<_>>()
         .join("\n\n");

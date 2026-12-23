@@ -349,7 +349,7 @@ print(s.get_active_window().get_xid())"""
                 (args.output/'report.json').write_text(json.dumps(dict(status='passed',checks=checks,**metrics),ensure_ascii=False,indent=2))
                 return
             check(js("return document.title==='Orquestra ADE'&&!document.querySelector('.history-section')"), 'App is organized by agents, without recent conversations')
-            check(js("return document.querySelector('.topbar-title').textContent==='Atlas' && !!document.querySelector('.atlas-nav .character-ceramic') && !!document.querySelector('.sidebar-bottom .settings-button')"), 'Desktop opens with Atlas and Settings in the sidebar')
+            check(js("return document.querySelector('.topbar-title').textContent==='Atlas' && !!document.querySelector('.atlas-nav .character-ceramic') && !!document.querySelector('.rail .settings-button')"), 'Desktop opens with Atlas and Settings in the sidebar')
             http('POST', f'/session/{session}/window/rect', {'width': 760, 'height': 600})
             check(js("const box = document.querySelector('#message').getBoundingClientRect(); return box.bottom <= innerHeight && box.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth"), 'Composer is visible at the minimum native window size')
             screenshot('atlas-compact.png')

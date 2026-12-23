@@ -9,8 +9,9 @@ import { useSharedChat } from "./chat";
 import OwnerVoice from "./OwnerVoice.vue";
 import Icon from "./Icon.vue";
 const settings = defineModel<AppSettings>({ required: true });
-defineProps<{ dark: boolean }>();
-defineEmits<{ close: []; edit: []; workflows: []; memory: []; tools: []; diagnostics: []; theme: [] }>();
+defineProps<{ theme: "auto" | "light" | "dark" }>();
+defineEmits<{ close: []; edit: []; workflows: []; memory: []; tools: []; diagnostics: []; theme: ["auto" | "light" | "dark"] }>();
+const themes = [["auto", "Sistema"], ["light", "Claro"], ["dark", "Escuro"]] as const;
 const { current, profiles, desktop, saveProfile, profileWorking } = useSharedChat();
 const atlas = computed(() => profiles.value.find((p) => p.id === PRINCIPAL_ID));
 /** Atlas and every agent still on Codex, so one click moves the whole team. */
@@ -143,7 +144,7 @@ function connectionToggle(event: Event) {
 <template>
   <section class="page settings-page" aria-labelledby="settings-title">
     <header class="page-header">
-      <div><h1 id="settings-title">Configurações</h1></div>
+      <div><h1 id="settings-title">Ajustes</h1></div>
       <button class="quiet-button" @click="$emit('close')">Voltar à conversa</button>
     </header>
 
@@ -182,6 +183,14 @@ function connectionToggle(event: Event) {
         <span class="switch"><input type="checkbox" class="wake-only" :checked="settings.wakeOnly" @change="toggle('call_wake', !settings.wakeOnly)" /><span></span></span>
       </label>
       <OwnerVoice v-if="desktop" />
+      <label class="setting">
+        <span><strong>Atalho Ctrl + Alt + A</strong><small>Chama o Atlas de qualquer programa. O aplicativo precisa estar aberto e a sessão ser X11.</small></span>
+        <span class="switch"><input type="checkbox" class="hotkey" :checked="settings.hotkey" @change="toggle('hotkey', !settings.hotkey)" /><span></span></span>
+      </label>
+      <label class="setting">
+        <span><strong>Avisos do computador</strong><small>Quando você está em outro programa, avisa que um agente terminou ou precisa de você. O aviso não mostra o conteúdo.</small></span>
+        <span class="switch"><input type="checkbox" class="notify" :checked="settings.notify" @change="toggle('notify', !settings.notify)" /><span></span></span>
+      </label>
       <label class="setting">
         <span><strong>Contar tempo de uso dos aplicativos</strong><small>Guarda neste computador só o nome do programa e os minutos. Depois pergunte “quanto tempo usei cada aplicativo?”.</small></span>
         <span class="switch"><input type="checkbox" class="track-apps" :checked="settings.trackApps" @change="toggle('track_apps', !settings.trackApps)" /><span></span></span>
@@ -256,6 +265,14 @@ function connectionToggle(event: Event) {
       </details>
     </div>
 
+    <h2 class="block-title">Aparência</h2>
+    <div class="settings-group">
+      <div class="setting">
+        <span><strong>Tema</strong><small>“Sistema” acompanha o tema do computador.</small></span>
+        <div class="segmented" role="group" aria-label="Tema"><button v-for="[id, name] in themes" :key="id" :aria-pressed="theme === id" @click="$emit('theme', id)">{{ name }}</button></div>
+      </div>
+    </div>
+
     <h2 class="block-title">Aplicativo</h2>
     <div class="settings-group settings-list">
       <button class="nav-item edit-profile" :disabled="!current" @click="$emit('edit')"><Icon name="users" /> Editar perfil de {{ current?.name }}</button>
@@ -263,7 +280,6 @@ function connectionToggle(event: Event) {
       <button class="nav-item workflow-open" @click="$emit('workflows')"><Icon name="link" /> Fluxos</button>
       <button class="nav-item tools-nav" @click="$emit('tools')"><Icon name="cpu" /> Verificar ferramentas</button>
       <button class="nav-item diagnostics-button" @click="$emit('diagnostics')"><Icon name="refresh" /> Diagnóstico</button>
-      <button class="nav-item theme-button" @click="$emit('theme')"><Icon :name="dark ? 'sun' : 'moon'" /> {{ dark ? "Tema claro" : "Tema escuro" }}</button>
     </div>
   </section>
 </template>

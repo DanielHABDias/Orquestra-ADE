@@ -1,6 +1,6 @@
 # Fluxos do Orquestra ADE
 
-Abra **Configurações → Fluxos** ou **Agentes → Ver todos → Fluxos**. Escolha **Novo fluxo**. O canvas começa vazio.
+Abra **Fluxos** no trilho à esquerda. Escolha **Novo fluxo**. O canvas começa vazio.
 
 1. Dê um nome ao fluxo e escreva a entrada. Para voltar ao campo, clique em Início ou numa área vazia.
 2. Adicione Início, Chat, revisões e Fim na barra. Arraste os cartões para organizá-los. Um Chat ou agente revisor usa um perfil local ativo. Informe a mensagem ou os critérios no painel lateral.

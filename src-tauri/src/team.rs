@@ -369,6 +369,7 @@ pub struct Draft {
 #[tauri::command]
 pub async fn draft_agent(
     description: String,
+    current: Option<AgentProfile>,
     store: tauri::State<'_, MemoryStore>,
 ) -> Result<Draft, String> {
     if description.trim().is_empty() || description.chars().count() > 2000 {
@@ -397,7 +398,14 @@ pub async fn draft_agent(
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let answer = ask(&writer, &format!("Crie o perfil de um agente a partir da descrição. Responda só com JSON com os campos name (nome próprio curto), specialty (até 60 caracteres), description (uma frase), instructions (Markdown no estilo AGENTS.md, com as seções Papel, Como trabalha, Entrega e Limites, até 1500 caracteres) e skill_ids (lista de identificadores do catálogo que ajudam, ou vazia).\n\nCatálogo de skills:\n{catalog}\n\nDescrição:\n{description}")).await?;
+    let goal = match &current {
+        None => "Crie o perfil de um agente a partir da descrição.".to_owned(),
+        Some(p) => format!(
+            "Ajuste o perfil abaixo conforme o pedido. Mude só o que o pedido exige e devolva o perfil completo, com o resto igual.\n\nPerfil atual:\n{}\n\n",
+            json!({"name":p.name,"specialty":p.specialty,"description":p.description,"instructions":p.instructions,"skill_ids":p.skill_ids})
+        ),
+    };
+    let answer = ask(&writer, &format!("{goal} Responda só com JSON com os campos name (nome próprio curto), specialty (até 60 caracteres), description (uma frase), instructions (Markdown no estilo AGENTS.md, com as seções Papel, Como trabalha, Entrega e Limites, até 1500 caracteres) e skill_ids (lista de identificadores do catálogo que ajudam, ou vazia).\n\nCatálogo de skills:\n{catalog}\n\nPedido do usuário:\n{description}")).await?;
     let value: Value = json_in(&answer)
         .and_then(|j| serde_json::from_str(j).ok())
         .ok_or("O modelo não montou um perfil válido. Tente de novo ou preencha à mão.")?;

@@ -123,6 +123,47 @@ pub fn save(store: &MemoryStore, args: &Value) -> Result<String, String> {
         file.display()
     ))
 }
+/// The whole conversation as Markdown, in Documentos/Orquestra ADE. Nothing is replaced.
+#[tauri::command]
+pub fn export_conversation(
+    agent_id: String,
+    store: tauri::State<'_, MemoryStore>,
+) -> Result<String, String> {
+    write_conversation(&store.scoped(&agent_id)?)
+}
+fn write_conversation(store: &MemoryStore) -> Result<String, String> {
+    let name = store.profile(store.agent_id())?.name;
+    let thread = store.thread()?;
+    if thread.is_empty() {
+        return Err("Esta conversa ainda está vazia.".into());
+    }
+    let mut text = format!("# Conversa com {name}\n");
+    for m in thread {
+        let who = if m.role == "user" { "Você" } else { &name };
+        text.push_str(&format!("\n## {who}\n\n{}\n", m.text.trim()));
+        for a in m.tools {
+            text.push_str(&format!("\n- {} ({})", a.name, a.status));
+        }
+        text.push('\n');
+    }
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' { c } else { '-' })
+        .collect();
+    let dir = directory(store)?;
+    std::fs::create_dir_all(&dir).map_err(|_| "Não consegui criar a pasta.")?;
+    let file = dir.join(format!(
+        "{} {}.md",
+        safe.trim(),
+        crate::assistant::local_time(store, "%Y-%m-%d %Hh%Mm%Ss")
+    ));
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|_| "Pasta indisponível.")?;
+    tmp.write_all(text.as_bytes())
+        .map_err(|_| "Falha ao gravar o conteúdo.")?;
+    tmp.persist_noclobber(&file)
+        .map_err(|_| "Não salvo. Tente de novo em um segundo.")?;
+    Ok(file.display().to_string())
+}
 #[test]
 fn rejects_paths_and_autostart() {
     for bad in [

@@ -98,7 +98,7 @@ export function useCall(chat: ReturnType<typeof useChat>, settings: () => AppSet
   function halt() {
     void invoke("stop_speaking");
     speaking.value = false;
-    if (thread.value?.active) void stop(PRINCIPAL_ID);
+    if (thread.value?.active) void stop(PRINCIPAL_ID, true);
   }
   function reply(allow: boolean) {
     if (pending.value) void answerTool(pending.value.callId, allow);

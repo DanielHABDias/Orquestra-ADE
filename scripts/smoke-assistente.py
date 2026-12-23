@@ -89,6 +89,11 @@ class Nvidia(BaseHTTPRequestHandler):
         first = next(m['content'] for m in reversed(messages) if m['role'] == 'user')
         if self.server.call and body.get('tools'):
             events = [self.spoken(messages, first)]
+        elif self.server.work and body.get('tools'):
+            events = [self.work(messages, first)]
+        elif self.server.work:
+            time.sleep(.5)
+            events = [{'delta': {'content': json.dumps({'name': 'Rita', 'specialty': 'Revisão', 'description': 'Revisa', 'instructions': '# Papel\nRevise e peça a fonte.', 'skill_ids': []})}}]
         elif 'Calculadora' in first:
             events = [self.calculator(messages)]
         elif body.get('tools') and last['role'] == 'user' and 'copiado' in text:
@@ -131,6 +136,17 @@ class Nvidia(BaseHTTPRequestHandler):
             return self.tools(('read_window', {'app': 'calc'}))
         self.server.window = str(turn[-1]['content'])
         return {'delta': {'content': 'O resultado da soma é ' + ('42.' if '42' in self.server.window else 'desconhecido.')}}
+
+    def work(self, messages, first):
+        done = [c['function']['name'] for m in messages[max(i for i, m in enumerate(messages) if m['role'] == 'user'):] for c in m.get('tool_calls', [])]
+        if 'Demore' in first:
+            # The app gives up on the stand-in after 2 s, so the wait is split in two answers.
+            time.sleep(1.5)
+            if not done:
+                return self.tools(('system_status', {}))
+        if 'pergunte' in first and not done:
+            return self.tools(('create_routine', {'title': 'Contrato', 'task': 'Pergunte se o contrato foi enviado', 'when': 'na sexta às 15h', 'repeat': 'once'}))
+        return {'delta': {'content': 'Feito: ' + first[:60]}}
 
     def calculator(self, messages):
         done = [c['function']['name'] for m in messages for c in m.get('tool_calls', [])]
@@ -286,6 +302,86 @@ def hold_call(output, mic, spoken, js, command, click, has, wait, check, shot, l
     check(True, 'If the app dies, nothing keeps listening')
 
 
+def daily_work(js, command, click, has, fill, wait, check, shot, send, settled, last, temp, restart):
+    """Queue, follow-ups, search, export, editing by description and the global shortcut."""
+    queue = lambda: js("return [...document.querySelectorAll('.queue li > span')].map(e=>e.textContent)")
+    click('.settings-button')
+    wait(lambda: has('.assistant-mode'), 'settings')
+    click('.assistant-mode')
+    wait(lambda: command('get_settings')['assistantMode'], 'assistant mode')
+    click('.page-header button')
+    send('Demore no orçamento da cozinha')
+    send('Primeiro da fila')
+    send('Segundo da fila')
+    wait(lambda: len(queue()) == 2, 'queue')
+    shot('60-fila')
+    settled()
+    wait(lambda: 'Segundo da fila' in last()['text'], 'queue runs')
+    check([m['text'] for m in command('load_thread', {'agentId': 'sol'}) if m['role'] == 'user'][-2:] == ['Primeiro da fila', 'Segundo da fila'] and not queue(), 'Requests sent while Atlas works run in order')
+    send('Me pergunte na sexta às 15h se enviei o contrato')
+    settled()
+    routine = command('list_routines')[0]
+    when = time.localtime(routine['nextRun'])
+    check((when.tm_wday, when.tm_hour, routine['schedule'][:4]) == (4, 15, 'once') and routine['agentId'] == 'sol', 'A sentence becomes a follow-up on the right day')
+    send('Demore outra vez')
+    send('Fica para depois')
+    wait(lambda: queue() == ['Fica para depois'], 'queue before stop')
+    click('.stop-button')
+    settled()
+    wait(lambda: has('.resume-queue'), 'paused queue')
+    check(queue() == ['Fica para depois'], 'Stopping pauses the queue instead of losing it')
+    restart()
+    wait(lambda: queue() == ['Fica para depois'] and has('.resume-queue'), 'queue after restart')
+    time.sleep(1)
+    check(queue() == ['Fica para depois'], 'The queue survives closing the app and waits for the person')
+    shot('61-fila-pausada')
+    click('.resume-queue')
+    wait(lambda: 'Fica para depois' in last()['text'], 'resumed')
+    settled()
+    fill('.sidebar-search input', 'orcamento')
+    wait(lambda: has('.found-message'), 'search')
+    shot('62-busca')
+    click('.found-message')
+    wait(lambda: has('.message.found'), 'message')
+    check('orçamento' in js("return document.querySelector('.message.found').textContent"), 'Search finds an old message and opens it')
+    fill('.sidebar-search input', '')
+    click('.export-chat')
+    wait(lambda: 'exportada' in js("return document.querySelector('.toasts').textContent"), 'export')
+    file = next((temp / 'data/Entregas').glob('Atlas *.md'))
+    check('## Você' in file.read_text() and 'orçamento da cozinha' in file.read_text(), 'The conversation is exported as Markdown')
+    base = command('list_profiles')[0]
+    command('save_profile', {'profile': {**base, 'id': 'rita', 'name': 'Rita', 'instructions': '# Papel\nRevise.'}})
+    js("window.dispatchEvent(new Event('focus'))")
+    wait(lambda: has('[aria-label="Opções de Rita"]'), 'agent')
+    js("[...document.querySelectorAll('#agent-options-rita .nav-item')].find(b=>b.textContent==='Editar perfil').click()")
+    wait(lambda: has('.adjust input'), 'profile')
+    fill('.adjust input', 'Sempre peça a fonte')
+    time.sleep(.2)
+    click('.adjust button')
+    wait(lambda: 'peça a fonte' in js("return document.querySelector('#profile-instructions').value"), 'adjusted')
+    check(next(p for p in command('list_profiles') if p['id'] == 'rita')['instructions'] == '# Papel\nRevise.', 'A described change fills the profile and waits for saving')
+    shot('63-ajuste')
+    click('.routines-nav')
+    wait(lambda: has('.row-card'), 'routines')
+    shot('64-rotinas')
+    other = subprocess.Popen(['/usr/bin/gnome-calculator'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    active = lambda: subprocess.run("xprop -id $(xprop -root _NET_ACTIVE_WINDOW | grep -o '0x[0-9a-f]*' | head -1) WM_CLASS", shell=True, capture_output=True, text=True).stdout.lower()
+    wait(lambda: 'calculator' in active(), 'other program', 20)
+    time.sleep(1)
+    x, t = ctypes.CDLL('libX11.so.6'), ctypes.CDLL('libXtst.so.6')
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    d = ctypes.c_void_p(x.XOpenDisplay(None))
+    codes = [x.XKeysymToKeycode(d, ctypes.c_ulong(k)) & 255 for k in (0xFFE3, 0xFFE9, 0x61)]
+    for down, keys in ((1, codes), (0, codes[::-1])):
+        for code in keys:
+            t.XTestFakeKeyEvent(d, code, down, ctypes.c_ulong(0))
+    x.XFlush(d)
+    wait(lambda: 'orquestra' in active(), 'shortcut: ' + active(), 8)
+    wait(lambda: js("return document.activeElement?.id") == 'message', 'composer focus')
+    check(True, 'Ctrl+Alt+A brings Atlas from another program, ready to type')
+    other.terminate()
+
+
 def owner_call(mic, spoken, js, click, has, wait, check, shot):
     raw = spoken.parent / 'bin/voz.raw'
     size = lambda: raw.stat().st_size if raw.is_file() else 0
@@ -364,6 +460,7 @@ def main():
     p.add_argument('--calculator', action='store_true', help='Open the Calculator and operate it through accessibility.')
     p.add_argument('--claude', action='store_true', help='Drive the installed Claude Code CLI against a local stand-in for its API.')
     p.add_argument('--call', action='store_true', help='Hold a whole voice call with synthetic speech and a silent stand-in for spd-say.')
+    p.add_argument('--work', action='store_true', help='Queue, follow-ups, search, export, editing by description and the global shortcut.')
     p.add_argument('--live', action='store_true', help='With --call, let the real Claude subscription operate the programs.')
     p.add_argument('--owner', action='store_true', help='With --call, teach the owner voice and use the natural voice.')
     args = p.parse_args()
@@ -390,7 +487,11 @@ def main():
         checks.append(label)
         print('PASS', label, flush=True)
 
-    click = lambda s: js(f'document.querySelector({json.dumps(s)}).click()')
+    def click(s):
+        # A disabled button swallows the click, and some are disabled for an instant while a profile is saved.
+        wait(lambda: js(f'return document.querySelector({json.dumps(s)})?.disabled!==true'), 'enabled ' + s)
+        js(f'document.querySelector({json.dumps(s)}).click()')
+
     has = lambda s: js(f'return !!document.querySelector({json.dumps(s)})')
     fill = lambda s, t: js(f"const e=document.querySelector({json.dumps(s)});e.value={json.dumps(t)};e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{{bubbles:true}}))")
 
@@ -400,7 +501,7 @@ def main():
 
     def send(text):
         fill('#message', text)
-        wait(lambda: js("return !document.querySelector('.send-button')?.disabled"), 'send ready')
+        wait(lambda: js("return document.querySelector('.send-button')?.disabled===false"), 'send ready')
         click('.send-button')
 
     def settled(timeout=90):
@@ -412,7 +513,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='assistente-', dir=args.output) as temp, (args.output / 'driver.log').open('w') as log:
         env = {**os.environ, 'ORQUESTRA_DATA_DIR': temp + '/data'}
         fake = ThreadingHTTPServer(('127.0.0.1', 0), Nvidia)
-        fake.calls, fake.call = [], args.call
+        fake.calls, fake.call, fake.work = [], args.call, args.work
         env.pop('NVIDIA_API_KEY', None)
         env['ORQUESTRA_NIM_TEST_PORT'] = str(fake.server_port)
         Thread(target=fake.serve_forever, daemon=True).start()
@@ -467,12 +568,21 @@ with open({str(tools / 'voz.raw')!r}, 'ab', buffering=0) as f:
             else:
                 env['ORQUESTRA_PLAIN_VOICE'] = '1'
         driver = subprocess.Popen([os.environ['TAURI_DRIVER'], '--port', str(a), '--native-port', str(b), '--native-driver', os.environ['WEBKIT_WEBDRIVER']], cwd=ROOT, stdout=log, stderr=log, env=env)
-        try:
-            wait(lambda: http('GET', '/status'), 'driver')
+        def begin():
+            nonlocal session
             session = http('POST', '/session', {'capabilities': {'alwaysMatch': {'tauri:options': {'application': str(args.app.resolve())}}}})['sessionId']
             http('POST', f'/session/{session}/timeouts', {'script': 110000})
             http('POST', f'/session/{session}/window/rect', {'width': 1320, 'height': 860})
             wait(lambda: js("return document.querySelector('#message')&&!document.querySelector('#message').disabled"), 'ready')
+
+        def restart():
+            http('DELETE', f'/session/{session}')
+            time.sleep(1)
+            begin()
+
+        try:
+            wait(lambda: http('GET', '/status'), 'driver')
+            begin()
             theme = js("return localStorage.getItem('orquestra-theme')")
             shot('01-inicio')
             if args.claude:
@@ -544,6 +654,9 @@ with open({str(tools / 'voz.raw')!r}, 'ab', buffering=0) as f:
             wait(lambda: js("return [...document.querySelector('.agent-model').options].some(o=>o.value.startsWith('nim:'))"), 'NVIDIA option')
             fill('.agent-model', 'nim:' + MODEL)
             wait(lambda: command('list_profiles')[0]['connection'] == 'nim', 'Atlas on NVIDIA')
+            if args.work:
+                daily_work(js, command, click, has, fill, wait, check, shot, send, settled, last, Path(temp), restart)
+                return
             if args.owner:
                 owner_call(mic, spoken, js, click, has, wait, check, shot)
                 return

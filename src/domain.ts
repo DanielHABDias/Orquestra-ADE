@@ -46,6 +46,19 @@ export interface AppSettings {
   google: boolean;
   trackApps: boolean;
   wakeOnly: boolean;
+  notify: boolean;
+  hotkey: boolean;
+}
+/** A request waiting for the agent to finish the current one. */
+export interface Waiting {
+  id: string;
+  text: string;
+}
+export interface Found {
+  id: string;
+  agentId: string;
+  role: string;
+  text: string;
 }
 export const connectionNames: Record<string, string> = {
   local: "Local",

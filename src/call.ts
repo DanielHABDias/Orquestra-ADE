@@ -71,6 +71,10 @@ export const toolNames: Record<string, [string, string]> = {
   click_point: ["Clicar por imagem", "pointer"],
   scroll: ["Rolar a janela", "pointer"],
   navigate: ["Mover a página", "pointer"],
+  switch_tab: ["Ir para uma aba", "pointer"],
+  create_routine: ["Agendar uma tarefa", "clock"],
+  list_routines: ["Consultar rotinas", "clock"],
+  delete_routine: ["Apagar uma rotina", "trash"],
   close_app: ["Fechar aplicativo", "close"],
   move_file: ["Mover um arquivo", "book"],
   power: ["Suspender, reiniciar ou desligar", "lock"],
@@ -89,7 +93,7 @@ const field = (a: Activity, key: string) => String(a.args[key] ?? "").trim();
 /** Short line for what Atlas is doing now. */
 export function stepOf(a: Activity) {
   const name = toolNames[a.name]?.[0] ?? a.name;
-  const about = field(a, "alvo") || field(a, "name") || field(a, "app") || field(a, "query") || field(a, "agent") || field(a, "url");
+  const about = field(a, "alvo") || field(a, "name") || field(a, "app") || field(a, "query") || field(a, "agent") || field(a, "title") || field(a, "site") || field(a, "url");
   return about ? `${name}: ${about.slice(0, 60)}` : name;
 }
 const verbs: Record<string, string> = { suspend: "suspender", restart: "reiniciar", shutdown: "desligar" };

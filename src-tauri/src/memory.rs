@@ -51,6 +51,19 @@ fn db_error(_: rusqlite::Error) -> String {
     "Não foi possível acessar a memória local.".into()
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Found {
+    pub id: String,
+    pub agent_id: String,
+    pub role: String,
+    pub text: String,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub id: String,
+    pub text: String,
+}
 impl MemoryStore {
     pub fn open(path: PathBuf) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
@@ -188,6 +201,7 @@ impl MemoryStore {
             "DELETE FROM memories WHERE agent_id=?",
             "DELETE FROM embeddings WHERE agent_id=?",
             "DELETE FROM routines WHERE agent_id=?",
+            "DELETE FROM app_settings WHERE key='queue:'||?",
             "DELETE FROM agent_profiles WHERE id=?",
         ] {
             tx.execute(sql, [id]).map_err(db_error)?;
@@ -296,6 +310,44 @@ impl MemoryStore {
             tx.execute("INSERT OR IGNORE INTO messages(id,session_id,position,role,text,status,tools) VALUES(?,?,?,?,?,?,?)",params![m.id,session,position+offset as i64,m.role,m.text,m.status,serde_json::to_string(&m.tools).map_err(|_|"Atividades inválidas.")?]).map_err(db_error)?;
         }
         tx.commit().map_err(db_error)
+    }
+    /// Finds messages in every conversation. The last word may be incomplete.
+    pub fn search_messages(&self, query: &str) -> Result<Vec<Found>, String> {
+        let terms: Vec<String> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .take(12)
+            .map(|s| format!("\"{}\"*", s.to_lowercase()))
+            .collect();
+        if terms.concat().chars().filter(|c| c.is_alphanumeric()).count() < 3 {
+            return Ok(vec![]);
+        }
+        let connection = self.connect()?;
+        let mut statement = connection.prepare("SELECT m.id,c.agent_id,m.role,snippet(message_search,0,'','','…',14) FROM message_search s JOIN messages m ON m.rowid=s.rowid JOIN conversations c ON c.id=m.session_id JOIN agent_profiles p ON p.id=c.agent_id WHERE message_search MATCH ? ORDER BY m.rowid DESC LIMIT 20").map_err(db_error)?;
+        let rows = statement
+            .query_map([terms.join(" ")], |r| {
+                Ok(Found {
+                    id: r.get(0)?,
+                    agent_id: r.get(1)?,
+                    role: r.get(2)?,
+                    text: r.get(3)?,
+                })
+            })
+            .map_err(db_error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    }
+    /// Requests waiting for this agent. They outlive the app and never start by themselves.
+    pub fn queue(&self) -> Vec<Waiting> {
+        self.setting(&format!("queue:{}", self.agent_id))
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default()
+    }
+    pub fn set_queue(&self, items: &[Waiting]) -> Result<(), String> {
+        if items.len() > 20 || items.iter().any(|i| i.text.chars().count() > 8000) {
+            return Err("A fila aceita até 20 pedidos.".into());
+        }
+        let json = serde_json::to_string(items).map_err(|_| "Fila inválida.")?;
+        self.set_setting(&format!("queue:{}", self.agent_id), &json)
     }
     pub fn list_notes(&self) -> Result<Vec<MemoryNote>, String> {
         let connection = self.connect()?;
@@ -499,6 +551,27 @@ mod tests {
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
         MemoryStore::open(path).unwrap()
+    }
+    #[test]
+    fn finds_messages_and_keeps_the_queue() {
+        let store = store();
+        let said = |id: &str, text: &str| SavedMessage {
+            id: id.into(),
+            role: "user".into(),
+            text: text.into(),
+            status: "completed".into(),
+            tools: vec![],
+        };
+        store
+            .append_turn(&[said("a", "O orçamento da cozinha ficou pronto"), said("b", "Outra coisa")])
+            .unwrap();
+        let found = store.search_messages("orcamento cozi").unwrap();
+        assert_eq!((found.len(), found[0].id.as_str()), (1, "a"));
+        assert!(store.search_messages("co").unwrap().is_empty() && store.search_messages("\" OR *").unwrap().is_empty());
+        let items = vec![Waiting { id: "1".into(), text: "Depois resuma".into() }];
+        store.set_queue(&items).unwrap();
+        assert_eq!(MemoryStore::open(store.path.clone()).unwrap().queue(), items);
+        assert!(store.set_queue(&vec![items[0].clone(); 21]).is_err());
     }
     #[test]
     fn memories_survive_reopen_and_search_handles_accents_and_fts_syntax() {
