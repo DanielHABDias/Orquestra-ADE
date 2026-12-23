@@ -145,6 +145,17 @@ export interface Message {
   text: string;
   status: MessageStatus;
   tools?: Activity[];
+  /** Milliseconds. Zero or absent in old messages. */
+  createdAt?: number;
+}
+/** "Hoje, 11:27" above a message, when the day changes or an hour has passed. */
+export function momentOf(at: number | undefined, before: number | undefined, now = new Date()) {
+  if (!at || (before && at - before < 3_600_000 && new Date(at).toDateString() === new Date(before).toDateString())) return "";
+  const when = new Date(at);
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(now) - midnight(when)) / 86_400_000);
+  const day = days === 0 ? "Hoje" : days === 1 ? "Ontem" : when.toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: when.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+  return `${day}, ${when.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
 }
 export interface ActiveRun {
   runId: string;

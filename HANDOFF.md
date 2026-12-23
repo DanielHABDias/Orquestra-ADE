@@ -7,13 +7,13 @@ Atualizado em 22/12/2026. Código, instalação e `main` estão na mesma versão
 - **Chamada com o Atlas**: depois de iniciar, tudo o que a pessoa fala vira ação na tela. Janela flutuante sobre os outros programas, “sim” ou “não” por voz, “pare” ou Esc duas vezes para interromper. Voz natural offline e reconhecimento da voz do dono (Ajustes → Ensinar minha voz).
 - **Atlas**: comandos diretos, ferramentas em cadeia com Claude ou Nemotron, controle de janelas por acessibilidade e por imagem, câmera, notícias, energia, lembretes, pesquisa com fontes e delegação. Fila de pedidos, tarefas agendadas por conversa, troca de abas, Ctrl+Alt+A e avisos do sistema. Mexer o mouse interrompe a tarefa. Lê anexos longos, vê fotos e procura em mensagens antigas.
 - **Agentes**: `AGENTS.md`, skills importadas, subagentes visíveis, conversa em grupo, rotinas, fluxos com trabalho em paralelo, Claude e Codex em pasta de trabalho. Perfil ajustável por descrição, busca nas mensagens e exportação em Markdown.
-- **Interface**: trilho de áreas, lista de agentes e conversa em balões, no estilo da Apple. Tema claro, escuro ou do sistema. Ver [design](docs/design.md).
+- **Interface**: trilho de áreas, lista de agentes e conversa em balões, no estilo da Apple. Tema claro, escuro ou do sistema. Busca rápida com Ctrl+K, colar e arrastar arquivos, copiar e repetir mensagens, horários. Ver [design](docs/design.md).
 
 Detalhes em [assistente](docs/assistente.md), [integrações](docs/integracoes-atlas.md), [arquitetura](docs/architecture.md), [fluxos](docs/fluxos.md) e [NVIDIA](docs/nim.md).
 
 ## Evidência
 
-- 61 testes Rust e 14 de interface.
+- 61 testes Rust e 15 de interface.
 - Janela real com provedores simulados: `scripts/smoke-assistente.py`, sem opções, com `--work`, `--files`, `--calculator`, `--claude` e `--call` (chamada inteira com fala sintética).
 - `scripts/smoke-controle.py --tabs`: mouse, anel e abas do Brave.
 - `scripts/smoke-desktop.py` com `--with-nim-fixture`, `--team-fixture` e `--workflow fixture`.
@@ -28,7 +28,8 @@ Detalhes em [assistente](docs/assistente.md), [integrações](docs/integracoes-a
 2. Gmail e Agenda com os conectores reais da conta. O filtro de leitura usa os nomes das ferramentas em `claude_code.rs`.
 3. Modo assistente e imagem da tela com o Nemotron real.
 4. Câmera, desligar, reiniciar, suspender e abertura automática: implementados, sem execução real.
-5. Wayland: tela e janelas funcionam só em X11.
+5. Arrastar um arquivo de verdade a partir do gerenciador de arquivos. O teste usa um evento simulado.
+6. Wayland: tela e janelas funcionam só em X11.
 
 ## Próximas melhorias
 

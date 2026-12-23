@@ -257,6 +257,7 @@ pub(crate) async fn save_turn(
             text: task,
             status: "completed".into(),
             tools: vec![],
+            created_at: 0,
         },
         SavedMessage {
             id: format!("delegate-{stamp}-a"),
@@ -264,6 +265,7 @@ pub(crate) async fn save_turn(
             text: answer,
             status: "completed".into(),
             tools: vec![],
+            created_at: 0,
         },
     ];
     let index_store = scoped.clone();

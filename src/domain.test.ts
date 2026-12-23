@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyRunEvent,
+  momentOf,
   nextPrincipalRoute,
   principalPolicy,
   type ActiveRun,
@@ -145,4 +146,13 @@ describe("principal routing policy", () => {
     expect(nextPrincipalRoute(routes, ["b"])?.id).toBe("c");
     expect(nextPrincipalRoute(routes, ["b", "c"])).toBeUndefined();
   });
+});
+
+it("shows the moment only when the day changes or an hour passes", () => {
+  const now = new Date(2026, 11, 22, 15, 0), at = (d: number, h: number, m: number) => new Date(2026, 11, d, h, m).getTime();
+  expect(momentOf(at(22, 11, 27), undefined, now)).toBe("Hoje, 11:27");
+  expect(momentOf(at(22, 11, 40), at(22, 11, 27), now)).toBe("");
+  expect(momentOf(at(22, 0, 10), at(21, 23, 50), now)).toBe("Hoje, 00:10");
+  expect(momentOf(at(21, 9, 5), undefined, now)).toBe("Ontem, 09:05");
+  expect(momentOf(0, undefined, now)).toBe("");
 });

@@ -5,7 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { flowRequest } from "./graph";
 import { chatKey, useChat } from "./chat";
 import { checkConnections, choiceKey, cliReady, cliSigningIn, cliStatus, signInClaude, remoteConnections, useModelChoices } from "./connections";
-import { connectionNames, PRINCIPAL_ID, teamOf, worksInFolder, type AgentProfile, type AppSettings, type Attachment, type Found, type Waiting } from "./domain";
+import { connectionNames, momentOf, PRINCIPAL_ID, teamOf, worksInFolder, type AgentProfile, type AppSettings, type Attachment, type Found, type Message, type Waiting } from "./domain";
 import Agents from "./Agents.vue";
 import Avatar from "./Avatar.vue";
 import { phaseLabels } from "./call";
@@ -13,6 +13,8 @@ import CallStage from "./CallStage.vue";
 import Dialogs from "./Dialogs.vue";
 import Icon from "./Icon.vue";
 import Markdown from "./markdown";
+import CopyButton from "./CopyButton.vue";
+import Palette, { type Command } from "./Palette.vue";
 import Profile from "./Profile.vue";
 import Routines from "./Routines.vue";
 import Settings from "./Settings.vue";
@@ -240,10 +242,49 @@ const suggestions = computed(() =>
     ? ["Bom dia", "Me lembre de beber água em 30 minutos", "O que tem na minha tela?", "Como está o computador?"]
     : [],
 );
+/** The request behind the last answer, unless it had a file, which is not kept whole. */
+const repeatable = computed(() => {
+  const asked = messages.value.at(-2);
+  return !busy.value && messages.value.at(-1)?.role === "assistant" && asked?.role === "user" && !asked.tools?.length ? asked.text : "";
+});
+const repeat = () => void (follow.value = true, send(repeatable.value));
+function reuse(message: Message) {
+  draft.value = [draft.value.trim(), message.text.replace(/\n📎 .*$/, "")].filter(Boolean).join("\n");
+  composer.value?.focus();
+}
 function suggest(text: string) {
   draft.value = text;
   void submit();
 }
+function paste(event: ClipboardEvent) {
+  const text = event.clipboardData?.getData("text/plain") ?? "";
+  const file = event.clipboardData?.files[0];
+  // Spreadsheets copy the cells as text and as a picture. The text is what matters.
+  if (file && !text) {
+    event.preventDefault();
+    const kind = file.type === "image/jpeg" ? "jpg" : "png";
+    void attach(file.type.startsWith("image/") ? new File([file], `Imagem colada.${kind}`, { type: file.type }) : file);
+    return;
+  }
+  // A long text would be cut at the limit of the field.
+  if (draft.value.length + text.length <= limit.value || busy.value) return;
+  event.preventDefault();
+  void attach(new File([text], "Texto colado.txt", { type: "text/plain" }));
+}
+const dropping = ref(false);
+function dragOver(event: DragEvent) {
+  dropping.value = !!event.dataTransfer?.types.includes("Files");
+}
+function drop(event: DragEvent) {
+  dropping.value = false;
+  const file = event.dataTransfer?.files[0];
+  if (file) void attach(file);
+}
+function dragLeave(event: DragEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) dropping.value = false;
+}
+/** A file dropped anywhere else must not replace the app with its content. */
+const ignoreDrop = (event: Event) => event.preventDefault();
 /** Models that see get the photo itself, not only the text found in it. */
 const seesImages = computed(() => settings.value.assistantMode && !current.value?.workspace && ["nim", "claude-code"].includes(current.value?.connection ?? ""));
 async function shrink(file: File) {
@@ -262,8 +303,20 @@ async function attachFile(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = "";
-  if (!file || !idle.value) return;
+  if (file) await attach(file);
+}
+/** From the file picker, the clipboard or dropped on the conversation. */
+async function attach(file: File) {
+  if (!desktop || !idle.value || !current.value || current.value.draft) return;
   mediaError.value = "";
+  if (busy.value || engine.value !== "local") {
+    mediaError.value = "Espere a resposta terminar para anexar.";
+    return;
+  }
+  if (!/\.(txt|md|csv|json|log|pdf|png|jpe?g)$/i.test(file.name)) {
+    mediaError.value = "Anexe texto, PDF, PNG ou JPEG.";
+    return;
+  }
   if (file.size > 4 * 1024 * 1024) {
     mediaError.value = "Escolha um arquivo ou foto de até 4 MB.";
     return;
@@ -414,6 +467,45 @@ watch(draft, async () => {
   box.style.height = Math.min(box.scrollHeight, 200) + "px";
 });
 
+// ---------- busca rápida ----------
+const palette = ref<InstanceType<typeof Palette>>();
+const commands = computed<Command[]>(() => [
+  ...profiles.value.map((p) => ({ id: "agent-" + p.id, title: p.name, hint: p.id === PRINCIPAL_ID ? "Assistente principal" : p.specialty || "Agente", avatar: p.avatar, run: () => chooseAgent(p.id) })),
+  { id: "call", title: "Ligar para o Atlas", hint: "Chamada de voz", icon: "phone", run: async () => { await chooseAgent(PRINCIPAL_ID); await startCall(); } },
+  { id: "new-agent", title: "Novo agente", hint: "Criar", icon: "plus", run: () => editProfile() },
+  { id: "agents", title: "Agentes", hint: "Equipe", icon: "users", run: () => go("agents") },
+  { id: "flows", title: "Fluxos", hint: "Automação", icon: "flow", run: () => workflow.value?.open() },
+  { id: "skills", title: "Skills", hint: "Instruções", icon: "book", run: () => go("skills") },
+  { id: "routines", title: "Rotinas", hint: "Tarefas com horário", icon: "clock", run: () => go("routines") },
+  { id: "settings", title: "Ajustes", hint: "Ctrl+,", icon: "settings", run: () => go("settings") },
+  { id: "memory", title: `Memória de ${current.value?.name ?? "Atlas"}`, icon: "brain", run: () => dialogs.value?.memory() },
+  { id: "export", title: "Exportar esta conversa", hint: "Markdown", icon: "book", run: () => current.value && exportChat(current.value) },
+  { id: "theme", title: dark.value ? "Usar tema claro" : "Usar tema escuro", hint: "Aparência", icon: dark.value ? "sun" : "moon", run: () => setTheme(dark.value ? "light" : "dark") },
+]);
+async function askAtlas(text: string) {
+  await chooseAgent(PRINCIPAL_ID);
+  if (!isAtlas.value) return;
+  follow.value = true;
+  await send(delegation(text.slice(0, limit.value)));
+}
+function shortcuts(event: KeyboardEvent) {
+  if (!event.ctrlKey || event.altKey || event.shiftKey) return;
+  if (event.key.toLowerCase() === "k") palette.value?.toggle();
+  else if (event.key === "," && idle.value && !document.querySelector("dialog[open]")) go("settings");
+  else return;
+  event.preventDefault();
+}
+onMounted(() => {
+  window.addEventListener("keydown", shortcuts);
+  window.addEventListener("dragover", ignoreDrop);
+  window.addEventListener("drop", ignoreDrop);
+});
+onUnmounted(() => {
+  window.removeEventListener("keydown", shortcuts);
+  window.removeEventListener("dragover", ignoreDrop);
+  window.removeEventListener("drop", ignoreDrop);
+});
+
 // ---------- equipe ----------
 const teamOpen = ref(false);
 const team = computed(() => teamOf(messages.value));
@@ -507,6 +599,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
   <div class="workspace" :class="{ dark }">
     <nav class="rail" aria-label="Áreas do aplicativo">
       <img class="app-logo" :src="logo" alt="Orquestra ADE" />
+      <button class="rail-item palette-open" title="Busca rápida (Ctrl+K)" @click="palette?.toggle()"><Icon name="search" /><span>Buscar</span></button>
       <button class="rail-item chat-nav" :aria-current="view === 'chat' || view === 'profile' ? 'page' : undefined" @click="go('chat')"><Icon name="chat" /><span>Conversas</span><i v-if="attention" :aria-label="`${attention} com novidades`">{{ attention }}</i></button>
       <button class="rail-item agents-nav" :aria-current="view === 'agents' ? 'page' : undefined" @click="go('agents')"><Icon name="users" /><span>Agentes</span></button>
       <button class="rail-item flows-nav" @click="workflow?.open()"><Icon name="flow" /><span>Fluxos</span></button>
@@ -578,7 +671,8 @@ onUnmounted(() => unlisten.forEach((off) => off()));
       <Profile v-if="view === 'profile' && editing" :key="editing.id" :profile="editing" @close="go('chat')" @saved="profileSaved" @duplicate="duplicate" />
 
       <div v-show="conversationOpen" class="conversation">
-        <div class="conversation-main">
+        <div class="conversation-main" @dragover="dragOver" @dragleave="dragLeave" @drop="drop">
+          <div v-if="dropping" class="drop-here"><Icon name="paperclip" /> Solte para anexar</div>
           <CallStage v-if="callStage" v-model="settings" @chat="callOpen = false" @link="openLink" />
           <section v-show="!callStage" ref="thread" class="thread" :class="{ 'thread-empty': !messages.length }" aria-label="Conversa contínua do agente" :aria-busy="busy" @scroll="onScroll">
             <div v-if="!messages.length && !loading" class="welcome">
@@ -590,7 +684,9 @@ onUnmounted(() => unlisten.forEach((off) => off()));
             </div>
             <div v-else ref="messageList" class="messages" role="log" aria-label="Mensagens">
               <button v-if="first" type="button" class="quiet-button earlier" @click="showEarlier">Mostrar mensagens anteriores</button>
-              <article v-for="message in visible" :id="'m-' + message.id" :key="message.id" class="message" :class="message.role">
+              <template v-for="(message, i) in visible" :key="message.id">
+              <p v-if="momentOf(message.createdAt, visible[i - 1]?.createdAt)" class="moment">{{ momentOf(message.createdAt, visible[i - 1]?.createdAt) }}</p>
+              <article :id="'m-' + message.id" class="message" :class="message.role">
                 <template v-if="message.role === 'assistant'">
                   <Avatar class="message-avatar" :avatar="current?.avatar ?? 'ceramic'" aria-hidden="true" />
                   <div class="message-body">
@@ -598,14 +694,20 @@ onUnmounted(() => unlisten.forEach((off) => off()));
                     <button v-if="message.tools?.some((a) => a.name === 'subagent')" class="team-summary" @click="teamOpen = true">
                       <Icon name="users" /> {{ teamSummary(message.tools) }} <span>Ver equipe</span>
                     </button>
-                    <Markdown v-if="message.text" class="message-text bubble" :text="message.text" @open="openLink" />
+                    <div v-if="message.text" class="bubble-row">
+                      <Markdown class="message-text bubble" :text="message.text" @open="openLink" />
+                      <span v-if="message.status !== 'streaming'" class="message-actions"><CopyButton :text="message.text" label="Copiar resposta" /></span>
+                    </div>
                     <span v-if="message.status === 'streaming' && !message.tools?.some((a) => a.status === 'pending')" class="typing" role="status"><i></i><i></i><i></i><span class="sr-only">{{ stopping ? "Parando" : "Respondendo" }}</span></span>
                     <p v-if="message.status === 'cancelled'" class="message-note">Resposta interrompida. Podemos continuar daqui.</p>
                     <p v-if="message.status === 'failed'" class="message-note failure">A resposta não foi concluída.</p>
+                    <button v-if="repeatable && message.id === messages.at(-1)?.id && message.status !== 'completed'" type="button" class="quiet-button repeat" @click="repeat"><Icon name="refresh" /> Tentar de novo</button>
                   </div>
                 </template>
-                <div v-else class="user-bubble"><span class="sr-only">Você: </span><div class="message-text plain">{{ message.text }}</div></div>
+                <span v-if="message.role === 'user'" class="message-actions"><button type="button" class="icon-button reuse" aria-label="Editar e enviar de novo" title="Editar e enviar de novo" @click="reuse(message)"><Icon name="pencil" /></button><CopyButton :text="message.text" label="Copiar mensagem" /></span>
+                <div v-if="message.role === 'user'" class="user-bubble"><span class="sr-only">Você: </span><div class="message-text plain">{{ message.text }}</div></div>
               </article>
+              </template>
             </div>
           </section>
 
@@ -649,7 +751,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
                 <div class="composer-line">
                   <input ref="attachmentPicker" type="file" hidden accept=".txt,.md,.csv,.json,.log,.pdf,.png,.jpg,.jpeg" @change="attachFile" />
                   <button class="icon-button attach-button" type="button" aria-label="Anexar arquivo ou foto" title="Anexar arquivo ou foto" :disabled="!desktop || !idle || busy || engine !== 'local'" @click="attachmentPicker?.click()"><Icon name="plus" /></button>
-                  <textarea id="message" ref="composer" v-model="draft" :disabled="!desktop || loading || mediaState === 'recording' || mediaState === 'transcribing'" :maxlength="limit" rows="1" :placeholder="isAtlas ? 'Peça algo ou use @ para chamar agentes' : `Mensagem para ${current?.name ?? 'o agente'}`" @keydown="keydown"></textarea>
+                  <textarea id="message" ref="composer" v-model="draft" :disabled="!desktop || loading || mediaState === 'recording' || mediaState === 'transcribing'" :maxlength="limit" rows="1" :placeholder="isAtlas ? 'Peça algo ou use @ para chamar agentes' : `Mensagem para ${current?.name ?? 'o agente'}`" @keydown="keydown" @paste="paste"></textarea>
                   <button class="icon-button record-button" type="button" aria-label="Gravar áudio" title="Gravar áudio" :disabled="!desktop || !idle || inCall" @click="toggleRecording"><Icon name="mic" /></button>
                   <button v-if="generating" class="stop-button" type="button" :disabled="stopping" :aria-label="stopping ? 'Parando' : 'Parar'" title="Parar" @click="stop()"><span></span></button>
                   <button v-if="!generating || draft.trim()" class="send-button" type="submit" :disabled="!canSend" :aria-label="busy ? 'Colocar na fila' : 'Enviar mensagem'" :title="busy ? 'Colocar na fila' : undefined"><Icon name="arrow" /></button>
@@ -673,6 +775,7 @@ onUnmounted(() => unlisten.forEach((off) => off()));
     </div>
 
     <button v-if="inCall && !(conversationOpen && callStage)" class="call-chip" :class="callPhase" @click="backToCall"><i></i>Em chamada · {{ phaseLabels[callPhase] }}</button>
+    <Palette ref="palette" :commands="commands" :name-of="nameOf" @message="openFound" @ask="askAtlas" />
     <Dialogs ref="dialogs" @edit="editProfile(current)" />
     <div class="toasts" :class="{ low: !conversationOpen }" role="status"><div v-for="t in toasts" :key="t.id" class="toast"><Icon name="clock" /><span><strong>{{ t.title }}</strong>{{ t.text }}</span><button class="icon-button" aria-label="Fechar aviso" @click="toasts = toasts.filter((x) => x.id !== t.id)"><Icon name="close" /></button></div></div>
   </div>

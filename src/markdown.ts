@@ -1,3 +1,4 @@
+import CopyButton from "./CopyButton.vue";
 import { h, type FunctionalComponent, type VNodeChild } from "vue";
 
 const INLINE =
@@ -49,7 +50,7 @@ export function render(source: string, open: (url: string) => void): VNodeChild[
       const code: string[] = [];
       for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
       i++;
-      out.push(h("pre", h("code", code.join("\n"))));
+      out.push(h("div", { class: "code-block" }, [h("pre", h("code", code.join("\n"))), h(CopyButton, { text: code.join("\n"), label: "Copiar código" })]));
     } else if (/^#{1,6}\s/.test(line)) {
       const level = Math.min(line.match(/^#+/)![0].length + 2, 6);
       out.push(h("h" + level, text(line.replace(/^#+\s+/, ""))));

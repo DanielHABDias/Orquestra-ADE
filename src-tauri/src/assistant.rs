@@ -1537,7 +1537,12 @@ pub async fn execute(
                 .map(|m| {
                     let who = if m.role == "user" { "Usuário" } else { "Você" };
                     let text: String = m.text.chars().take(700).collect();
-                    format!("{who}: {text}")
+                    let when = if m.created_at > 0 {
+                        format!(" em {}", label(store, m.created_at / 1000))
+                    } else {
+                        String::new()
+                    };
+                    format!("{who}{when}: {text}")
                 })
                 .collect();
             if found.is_empty() {

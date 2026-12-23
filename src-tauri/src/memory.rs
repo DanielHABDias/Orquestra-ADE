@@ -39,6 +39,9 @@ pub struct SavedMessage {
     pub status: String,
     #[serde(default)]
     pub tools: Vec<crate::tools::Activity>,
+    /// Milliseconds. Zero in messages from before this was kept.
+    #[serde(default, rename = "createdAt")]
+    pub created_at: i64,
 }
 
 fn now() -> i64 {
@@ -78,12 +81,12 @@ impl MemoryStore {
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
-        if version > 4 {
+        if version > 5 {
             return Err(
                 "Esta memória foi criada por uma versão mais recente do aplicativo.".into(),
             );
         }
-        if version > 0 && version < 4 {
+        if version > 0 && version < 5 {
             let backups = store.data_directory().join("backups");
             std::fs::create_dir_all(&backups).map_err(|_| {
                 "Não foi possível preparar uma cópia da memória antes da atualização."
@@ -133,6 +136,9 @@ impl MemoryStore {
         }
         if version < 4 {
             connection.execute_batch("ALTER TABLE messages ADD COLUMN tools TEXT NOT NULL DEFAULT '[]'; PRAGMA user_version=4;").map_err(db_error)?;
+        }
+        if version < 5 {
+            connection.execute_batch("ALTER TABLE messages ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=5;").map_err(db_error)?;
         }
         let principal =
             serde_json::to_string(&AgentProfile::principal()).map_err(|_| "Perfil inválido.")?;
@@ -267,7 +273,7 @@ impl MemoryStore {
     }
     pub fn thread(&self) -> Result<Vec<SavedMessage>, String> {
         let connection = self.connect()?;
-        let mut stmt=connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools FROM messages m JOIN conversations c ON c.id=m.session_id WHERE c.agent_id=? ORDER BY c.updated_at,m.position").map_err(db_error)?;
+        let mut stmt=connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools,m.created_at FROM messages m JOIN conversations c ON c.id=m.session_id WHERE c.agent_id=? ORDER BY c.updated_at,m.position").map_err(db_error)?;
         let rows = stmt
             .query_map([&self.agent_id], |r| {
                 Ok(SavedMessage {
@@ -276,6 +282,7 @@ impl MemoryStore {
                     text: r.get(2)?,
                     status: r.get(3)?,
                     tools: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                    created_at: r.get(5)?,
                 })
             })
             .map_err(db_error)?;
@@ -307,7 +314,7 @@ impl MemoryStore {
             )
             .map_err(db_error)?;
         for (offset, m) in messages.iter().enumerate() {
-            tx.execute("INSERT OR IGNORE INTO messages(id,session_id,position,role,text,status,tools) VALUES(?,?,?,?,?,?,?)",params![m.id,session,position+offset as i64,m.role,m.text,m.status,serde_json::to_string(&m.tools).map_err(|_|"Atividades inválidas.")?]).map_err(db_error)?;
+            tx.execute("INSERT OR IGNORE INTO messages(id,session_id,position,role,text,status,tools,created_at) VALUES(?,?,?,?,?,?,?,?)",params![m.id,session,position+offset as i64,m.role,m.text,m.status,serde_json::to_string(&m.tools).map_err(|_|"Atividades inválidas.")?,if m.created_at > 0 { m.created_at } else { now() }]).map_err(db_error)?;
         }
         tx.commit().map_err(db_error)
     }
@@ -348,7 +355,7 @@ impl MemoryStore {
             return Ok(vec![]);
         }
         let connection = self.connect()?;
-        let mut statement = connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools FROM message_search s JOIN messages m ON m.rowid=s.rowid JOIN conversations c ON c.id=m.session_id WHERE message_search MATCH ? AND c.agent_id=? ORDER BY bm25(message_search) LIMIT 20").map_err(db_error)?;
+        let mut statement = connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools,m.created_at FROM message_search s JOIN messages m ON m.rowid=s.rowid JOIN conversations c ON c.id=m.session_id WHERE message_search MATCH ? AND c.agent_id=? ORDER BY bm25(message_search) LIMIT 20").map_err(db_error)?;
         let rows = statement
             .query_map(params![terms.join(" OR "), &self.agent_id], |r| {
                 Ok(SavedMessage {
@@ -357,6 +364,7 @@ impl MemoryStore {
                     text: r.get(2)?,
                     status: r.get(3)?,
                     tools: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                    created_at: r.get(5)?,
                 })
             })
             .map_err(db_error)?;
@@ -495,7 +503,7 @@ impl MemoryStore {
     #[cfg(test)]
     pub fn messages(&self, session_id: &str) -> Result<Vec<SavedMessage>, String> {
         let connection = self.connect()?;
-        let mut statement = connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools FROM messages m JOIN conversations c ON c.id=m.session_id WHERE c.id=? AND c.agent_id=? ORDER BY m.position LIMIT 500").map_err(db_error)?;
+        let mut statement = connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools,m.created_at FROM messages m JOIN conversations c ON c.id=m.session_id WHERE c.id=? AND c.agent_id=? ORDER BY m.position LIMIT 500").map_err(db_error)?;
         let rows = statement
             .query_map(params![session_id, &self.agent_id], |r| {
                 Ok(SavedMessage {
@@ -504,6 +512,7 @@ impl MemoryStore {
                     text: r.get(2)?,
                     status: r.get(3)?,
                     tools: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                    created_at: r.get(5)?,
                 })
             })
             .map_err(db_error)?;
@@ -587,6 +596,7 @@ mod tests {
             text: text.into(),
             status: "completed".into(),
             tools: vec![],
+            created_at: 0,
         };
         store
             .append_turn(&[said("a", "O orçamento da cozinha ficou pronto"), said("b", "Outra coisa")])
@@ -642,6 +652,7 @@ mod tests {
                 text: "Apenas no escritor.".into(),
                 status: "completed".into(),
                 tools: vec![],
+                created_at: 0,
             }])
             .unwrap();
         assert!(root.thread().unwrap().is_empty());
@@ -665,6 +676,7 @@ mod tests {
             text: "Olá 🌞".into(),
             status: "completed".into(),
             tools: vec![],
+            created_at: 0,
         }];
         store.save("s1", &messages).unwrap();
         assert!(store
@@ -687,6 +699,7 @@ mod tests {
             text: "Minha linguagem favorita é Rust.".into(),
             status: "completed".into(),
             tools: vec![],
+            created_at: 0,
         }];
         store.save("s2", &remembered).unwrap();
         assert!(reopened.context("linguagem favorita", "new").unwrap()[0].contains("Rust"));
@@ -716,11 +729,12 @@ mod tests {
                     text: "O projeto antigo era Aurora.".into(),
                     status: "completed".into(),
                     tools: vec![],
+                    created_at: 0,
                 }],
             )
             .unwrap();
         let connection = store.connect().unwrap();
-        connection.execute_batch("DROP TRIGGER messages_insert; DROP TRIGGER messages_delete; DROP TABLE message_search; ALTER TABLE messages DROP COLUMN tools; PRAGMA user_version=1;").unwrap();
+        connection.execute_batch("DROP TRIGGER messages_insert; DROP TRIGGER messages_delete; DROP TABLE message_search; ALTER TABLE messages DROP COLUMN tools; ALTER TABLE messages DROP COLUMN created_at; PRAGMA user_version=1;").unwrap();
         let migrated = MemoryStore::open(store.path.clone()).unwrap();
         assert_eq!(migrated.list_notes().unwrap().len(), 1);
         assert_eq!(migrated.messages("old").unwrap().len(), 1);

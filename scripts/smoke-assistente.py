@@ -393,7 +393,7 @@ def daily_work(js, command, click, has, fill, wait, check, shot, send, settled, 
     other.terminate()
 
 
-def long_talk(js, command, click, has, wait, check, shot, send, settled, last, restart, live):
+def long_talk(js, command, click, has, wait, check, shot, send, settled, last, restart, live, press):
     """Attachments, photos, old messages, long conversations and closing the app midway."""
     command('set_setting', {'key': 'assistant_mode', 'value': '1'})
     turn = lambda i, asked, said: command('append_turn', {'agentId': 'sol', 'messages': [
@@ -438,6 +438,38 @@ def long_talk(js, command, click, has, wait, check, shot, send, settled, last, r
     shot('71-foto-vista')
     if live:
         return
+    message = "document.querySelector('.message:last-child')"
+    check(js("return [...document.querySelectorAll('.moment')].at(-1)?.textContent").startswith('Hoje, '), 'The conversation shows when things were said')
+    press('.message:last-child .copy-button')
+    wait(lambda: js('return !!' + message + ".querySelector('.copy-button.done')"), 'copied')
+    copied = subprocess.run(['/usr/bin/python3', '-c', "import gi;gi.require_version('Gtk','3.0');from gi.repository import Gtk,Gdk;print(Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text())"], capture_output=True, text=True, timeout=15).stdout.strip()
+    check(copied == last()['text'], 'An answer is copied to the computer clipboard')
+    js("const t=new DataTransfer();t.setData('text/plain','linha longa '.repeat(1200)+'girassol');document.querySelector('#message').dispatchEvent(new ClipboardEvent('paste',{clipboardData:t,bubbles:true,cancelable:true}))")
+    wait(lambda: 'Texto colado' in js("return document.querySelector('.composer-attachment')?.textContent||''"), 'pasted text')
+    check(js("return document.querySelector('#message').value") == '', 'A pasted text too long for the field becomes an attachment')
+    click('.composer-attachment button')
+    drag = "const t=new DataTransfer();t.items.add(new File(['Nota solta: girassol'],'solta.txt'));document.querySelector('.thread').dispatchEvent(new DragEvent('%s',{dataTransfer:t,bubbles:true,cancelable:true}))"
+    js(drag % 'dragover')
+    wait(lambda: has('.drop-here'), 'drop hint')
+    shot('72-soltar')
+    js(drag % 'drop')
+    wait(lambda: 'solta.txt' in js("return document.querySelector('.composer-attachment')?.textContent||''") and not has('.drop-here'), 'dropped file')
+    check(True, 'A file dropped on the conversation is attached')
+    click('.composer-attachment button')
+    combo = "window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}))"
+    enter = "document.querySelector('.palette input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"
+    js(combo)
+    wait(lambda: has('.palette[open]'), 'palette')
+    shot('73-busca-rapida')
+    js("const i=document.querySelector('.palette input');i.value='cofre';i.dispatchEvent(new Event('input',{bubbles:true}))")
+    wait(lambda: 'Você, para Atlas' in js("return document.querySelector('.palette ul').textContent"), 'messages in the palette')
+    shot('74-busca-mensagens')
+    js("const i=document.querySelector('.palette input');i.value='rotin';i.dispatchEvent(new Event('input',{bubbles:true}))")
+    time.sleep(.3)
+    js(enter)
+    wait(lambda: 'Rotinas' in js("return document.querySelector('.page h1')?.textContent||''") and not has('.palette[open]'), 'routines by keyboard')
+    check(True, 'Ctrl+K goes anywhere from the keyboard')
+    click('.chat-nav')
     send('Demore com o pedido interrompido')
     wait(lambda: has('.stop-button'), 'working')
     time.sleep(.5)
@@ -640,6 +672,12 @@ with open({str(tools / 'voz.raw')!r}, 'ab', buffering=0) as f:
             http('POST', f'/session/{session}/window/rect', {'width': 1320, 'height': 860})
             wait(lambda: js("return document.querySelector('#message')&&!document.querySelector('#message').disabled"), 'ready')
 
+        def press(selector):
+            # A click from the driver counts as the person's, which the clipboard requires.
+            found = http('POST', f'/session/{session}/element', {'using': 'css selector', 'value': selector})
+            found = found.get('value', found)
+            http('POST', f'/session/{session}/element/{next(iter(found.values()))}/click', {})
+
         def restart():
             http('DELETE', f'/session/{session}')
             time.sleep(1)
@@ -720,7 +758,7 @@ with open({str(tools / 'voz.raw')!r}, 'ab', buffering=0) as f:
             fill('.agent-model', 'nim:' + MODEL)
             wait(lambda: command('list_profiles')[0]['connection'] == 'nim', 'Atlas on NVIDIA')
             if args.files:
-                long_talk(js, command, click, has, wait, check, shot, send, settled, last, restart, args.live)
+                long_talk(js, command, click, has, wait, check, shot, send, settled, last, restart, args.live, press)
                 return
             if args.work:
                 daily_work(js, command, click, has, fill, wait, check, shot, send, settled, last, Path(temp), restart)

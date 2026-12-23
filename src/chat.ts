@@ -272,8 +272,9 @@ export function useChat() {
         tools: attachment
           ? [{ callId: crypto.randomUUID(), name: "attachment", args: { name: attachment.name }, status: "done", output: attachment.text }]
           : [],
+        createdAt: Date.now(),
       },
-      { id: request.messageId, role: "assistant", text: "", status: "streaming", tools: [] },
+      { id: request.messageId, role: "assistant", text: "", status: "streaming", tools: [], createdAt: Date.now() },
     );
     // An attachment is not kept, so its request cannot be repeated later.
     if (mode === "local" && !attachment) {
