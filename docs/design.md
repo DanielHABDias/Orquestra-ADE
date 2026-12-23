@@ -13,7 +13,7 @@ Nome e personagem são editados no perfil da identidade selecionada.
 
 ## Catálogo de personagens
 
-`src/Avatar.vue` contém o componente de avatares e seis personagens vetoriais originais, desenhados no próprio código: Puff (rosa), Brasa (laranja), Broto (verde), Cosmo (lilás), Pixel (azul) e Pêssego (amarelo). Eles continuam legíveis nos ícones pequenos da lista. A opção Cerâmica reutiliza o personagem 3D original já gerado para o MVP, salvo em `src/assets/sol-companion.png`; o nome desse arquivo é legado e não define o nome do assistente.
+`src/Avatar.vue` contém o componente de avatares e seis personagens vetoriais originais, desenhados no próprio código: Puff (rosa), Brasa (laranja), Broto (verde), Cosmo (lilás), Pixel (azul) e Pêssego (amarelo). Eles continuam legíveis nos ícones pequenos da lista. A opção Cerâmica reutiliza o personagem 3D original já gerado para o MVP, salvo em `src/assets/sol-companion.png` (o app usa a versão reduzida `companion-384.png`); o nome desse arquivo é legado e não define o nome do assistente.
 
 O usuário também pode enviar uma imagem PNG, JPEG ou WebP de até 1 MB. A imagem pessoal fica no perfil do banco local, fora do Git. Assistente e agentes usam o mesmo componente visual, mas a personalização e a memória pertencem a identidades diferentes.
 

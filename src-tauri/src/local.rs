@@ -27,11 +27,14 @@ pub struct LocalStatus {
     pub models: Vec<String>,
 }
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(2))
-        .build()
-        .expect("Cliente local")
+    static SHARED: crate::http::Shared = crate::http::Shared::new();
+    crate::http::shared(&SHARED, || {
+        reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(2))
+            .build()
+            .expect("Cliente local")
+    })
 }
 pub async fn status() -> LocalStatus {
     let models = async {
@@ -107,7 +110,7 @@ pub(crate) fn with_history(store: &MemoryStore, profile: &AgentProfile, prompt: 
     }
     let history = store
         .scoped(&profile.id)
-        .and_then(|s| s.thread())
+        .and_then(|s| s.recent(60, 0))
         .unwrap_or_default();
     let recent: Vec<_> = history
         .iter()

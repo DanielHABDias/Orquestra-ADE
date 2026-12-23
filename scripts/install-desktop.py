@@ -11,9 +11,9 @@ def main():
     parser.add_argument('--binary', type=Path)
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
-    source = args.binary or repo / 'src-tauri/target/debug/orquestra-ade'
+    source = args.binary or repo / 'src-tauri/target/release/orquestra-ade'
     if not source.is_file():
-        parser.error('Gere o app antes: npm run tauri -- build --debug --no-bundle')
+        parser.error('Gere o app antes: npm run tauri -- build --no-bundle')
     data = Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))
     install = data / 'orquestra-ade'
     (install / 'bin').mkdir(parents=True, exist_ok=True)

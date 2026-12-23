@@ -43,7 +43,7 @@ Sem o encoder, a busca textual continua funcionando. A inferência local não ex
 O atalho abre o app sem depender do servidor de desenvolvimento. A instalação é por usuário, sem `sudo`. Esses scripts auxiliares usam Python 3; o aplicativo roda em Rust e Vue.
 
 ```bash
-npm run tauri -- build --debug --no-bundle
+npm run tauri -- build --no-bundle
 python3 scripts/install-desktop.py
 ```
 

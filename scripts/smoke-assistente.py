@@ -90,7 +90,8 @@ class Nvidia(BaseHTTPRequestHandler):
         if self.server.call and body.get('tools'):
             events = [self.spoken(messages, first)]
         elif self.server.work and body.get('tools'):
-            events = [self.work(messages, first)]
+            events = self.work(messages, first)
+            events = events if isinstance(events, list) else [events]
         elif self.server.work:
             time.sleep(.5)
             events = [{'delta': {'content': json.dumps({'name': 'Rita', 'specialty': 'Revisão', 'description': 'Revisa', 'instructions': '# Papel\nRevise e peça a fonte.', 'skill_ids': []})}}]
@@ -145,6 +146,8 @@ class Nvidia(BaseHTTPRequestHandler):
             if not done:
                 return self.tools(('system_status', {}))
         everything = json.dumps(messages, ensure_ascii=False)
+        if 'resposta longa' in first:
+            return [{'delta': {'content': f'Trecho {i} com **destaque** e `código`. ' + ('\n\n' if i % 12 == 0 else '')}} for i in range(1500)]
         if 'documento' in first:
             return {'delta': {'content': 'Fim do anexo: ' + ('girassol' if 'girassol' in everything else 'não veio')}}
         if 'foto' in str(first) or 'image_url' in everything:
@@ -413,6 +416,19 @@ def long_talk(js, command, click, has, wait, check, shot, send, settled, last, r
     wait(lambda: shown() == 120, 'earlier messages')
     check(js("return document.querySelector('.thread').scrollTop") > 500, 'Going up brings earlier messages without losing the place')
     check(js("return document.documentElement.scrollHeight<=innerHeight"), 'The window itself stays still')
+    whole = [f'm-{who}{i}' for i in range(150) for who in 'ua']
+    ids = lambda: js("return [...document.querySelectorAll('.message')].map(e=>e.id)")
+    js("document.querySelector('.thread').scrollTop=0")
+    wait(lambda: shown() > 120, 'messages from disk')
+    check(ids() == whole[-shown():], 'Messages read from disk continue the conversation, without gaps or repeats')
+    js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}))")
+    wait(lambda: has('.palette[open]'), 'palette')
+    js("const i=document.querySelector('.palette input');i.value='Anote: o cofre';i.dispatchEvent(new Event('input',{bubbles:true}))")
+    wait(lambda: 'atrás da estante' in js("return document.querySelector('.palette ul').textContent"), 'old message')
+    js("document.querySelector('.palette input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))")
+    wait(lambda: has('#m-u0'), 'the first message')
+    time.sleep(.5)
+    check(ids() == whole and js("const r=document.querySelector('#m-u0').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight"), 'The search goes to a message from long ago')
     send('Onde fica o cofre azul?')
     settled()
     check('estante' in last()['text'] and any(a['name'] == 'search_conversation' for a in last()['tools']), 'Atlas finds what was said long ago')
@@ -476,6 +492,55 @@ def long_talk(js, command, click, has, wait, check, shot, send, settled, last, r
     restart()
     wait(lambda: has('.resume-queue'), 'kept request')
     check('Demore com o pedido interrompido' in js("return document.querySelector('.queue').textContent"), 'Closing the app midway keeps the request, waiting for the person')
+
+
+def bench(js, command, wait, send, settled, begin, stop, temp, server):
+    """Times with a big history: 8 agents, 600 messages each, 6,000 in Atlas, results of 6 KB."""
+    base = command('list_profiles')[0]
+    for i in range(8):
+        command('save_profile', {'profile': {**base, 'id': f'a{i}', 'name': f'Agente {i}', 'connection': 'local', 'model': 'x'}})
+    command('set_setting', {'key': 'assistant_mode', 'value': '1'})
+    stop()
+    db = sqlite3.connect(temp / 'data/experience.sqlite3')
+    result = json.dumps([{'callId': 'c', 'name': 'system_status', 'args': {}, 'status': 'done', 'output': 'linha de resultado ' * 320}])
+    for agent, count in [('sol', 6000), *((f'a{i}', 600) for i in range(8))]:
+        db.execute('INSERT OR IGNORE INTO conversations(id,agent_id,title,updated_at) VALUES(?,?,?,1)', (f'thread-{agent}', agent, 'Conversa contínua'))
+        db.executemany('INSERT INTO messages(id,session_id,position,role,text,status,tools) VALUES(?,?,?,?,?,?,?)',
+                       [(f'{agent}-{i}', f'thread-{agent}', i, 'assistant' if i % 2 else 'user', f'Mensagem {i} sobre café e **trabalho**. ' * 6, 'completed', result if i % 4 == 1 else '[]') for i in range(count)])
+    db.commit()
+    db.close()
+
+    def processes():
+        found = {}
+        for p in Path('/proc').glob('[0-9]*'):
+            try:
+                if str(temp).encode() in (p / 'environ').read_bytes() and (p / 'comm').read_text().startswith(('orquestra', 'WebKitWeb')):
+                    found[p.name] = p
+            except OSError:
+                pass
+        return found.values()
+    cpu = lambda: sum(sum(map(int, (p / 'stat').read_text().rsplit(')', 1)[1].split()[11:13])) for p in processes()) / os.sysconf('SC_CLK_TCK')
+    memory = lambda: sum(int(re.search(r'Pss:\s+(\d+)', (p / 'smaps_rollup').read_text())[1]) for p in processes()) / 1024
+    begin()
+    # The page's own clock starts with the page, so the driver does not count.
+    wait(lambda: js("return document.querySelectorAll('.message').length>0 && [...document.querySelectorAll('.sidebar-agent-label small')].filter(e=>e.textContent.startsWith('Mensagem')).length===9 && (window.__ready??=performance.now())"), 'ready', 60)
+    print(f'  tela pronta          {js("return window.__ready"):8.0f} ms', flush=True)
+    time.sleep(3)
+    print(f'  CPU para abrir       {cpu():8.2f} s\n  memória              {memory():8.0f} MB', flush=True)
+    idle = cpu()
+    time.sleep(5)
+    print(f'  CPU parado em 5 s    {cpu() - idle:8.2f} s', flush=True)
+    before, start = len(server.calls), time.monotonic()
+    send('Diga algo curto')
+    asked = time.monotonic()
+    wait(lambda: len(server.calls) > before, 'request')
+    print(f'  até chamar o modelo  {(time.monotonic() - asked) * 1000:8.0f} ms', flush=True)
+    settled()
+    used = cpu()
+    send('Escreva uma resposta longa')
+    start = time.monotonic()
+    settled()
+    print(f'  resposta longa       {time.monotonic() - start:8.2f} s\n  CPU da resposta      {cpu() - used:8.2f} s', flush=True)
 
 
 def owner_call(mic, spoken, js, click, has, wait, check, shot):
@@ -558,6 +623,7 @@ def main():
     p.add_argument('--call', action='store_true', help='Hold a whole voice call with synthetic speech and a silent stand-in for spd-say.')
     p.add_argument('--work', action='store_true', help='Queue, follow-ups, search, export, editing by description and the global shortcut.')
     p.add_argument('--files', action='store_true', help='Attachments, photos, old messages and long conversations. With --live, on the real Claude.')
+    p.add_argument('--bench', action='store_true', help='Measure opening, memory and a long answer with a big history. Use --app to compare builds.')
     p.add_argument('--live', action='store_true', help='With --call, let the real Claude subscription operate the programs.')
     p.add_argument('--owner', action='store_true', help='With --call, teach the owner voice and use the natural voice.')
     args = p.parse_args()
@@ -610,7 +676,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='assistente-', dir=args.output) as temp, (args.output / 'driver.log').open('w') as log:
         env = {**os.environ, 'ORQUESTRA_DATA_DIR': temp + '/data'}
         fake = ThreadingHTTPServer(('127.0.0.1', 0), Nvidia)
-        fake.calls, fake.call, fake.work = [], args.call, args.work or args.files
+        fake.calls, fake.call, fake.work = [], args.call, args.work or args.files or args.bench
         env.pop('NVIDIA_API_KEY', None)
         env['ORQUESTRA_NIM_TEST_PORT'] = str(fake.server_port)
         Thread(target=fake.serve_forever, daemon=True).start()
@@ -757,6 +823,9 @@ with open({str(tools / 'voz.raw')!r}, 'ab', buffering=0) as f:
             wait(lambda: js("return [...document.querySelector('.agent-model').options].some(o=>o.value.startsWith('nim:'))"), 'NVIDIA option')
             fill('.agent-model', 'nim:' + MODEL)
             wait(lambda: command('list_profiles')[0]['connection'] == 'nim', 'Atlas on NVIDIA')
+            if args.bench:
+                bench(js, command, wait, send, settled, begin, lambda: (http('DELETE', f'/session/{session}'), time.sleep(1)), Path(temp), fake)
+                return
             if args.files:
                 long_talk(js, command, click, has, wait, check, shot, send, settled, last, restart, args.live, press)
                 return

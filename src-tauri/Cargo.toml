@@ -29,3 +29,9 @@ tempfile = "3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
+
+# A versão instalada. A de depuração continua servindo aos testes.
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true

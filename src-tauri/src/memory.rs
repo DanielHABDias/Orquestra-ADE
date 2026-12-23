@@ -50,6 +50,16 @@ fn now() -> i64 {
         .unwrap_or_default()
         .as_millis() as i64
 }
+fn saved(r: &rusqlite::Row<'_>) -> rusqlite::Result<SavedMessage> {
+    Ok(SavedMessage {
+        id: r.get(0)?,
+        role: r.get(1)?,
+        text: r.get(2)?,
+        status: r.get(3)?,
+        tools: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+        created_at: r.get(5)?,
+    })
+}
 fn db_error(_: rusqlite::Error) -> String {
     "Não foi possível acessar a memória local.".into()
 }
@@ -275,16 +285,17 @@ impl MemoryStore {
         let connection = self.connect()?;
         let mut stmt=connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools,m.created_at FROM messages m JOIN conversations c ON c.id=m.session_id WHERE c.agent_id=? ORDER BY c.updated_at,m.position").map_err(db_error)?;
         let rows = stmt
-            .query_map([&self.agent_id], |r| {
-                Ok(SavedMessage {
-                    id: r.get(0)?,
-                    role: r.get(1)?,
-                    text: r.get(2)?,
-                    status: r.get(3)?,
-                    tools: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
-                    created_at: r.get(5)?,
-                })
-            })
+            .query_map([&self.agent_id], saved)
+            .map_err(db_error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    }
+    /// The end of the conversation, oldest first. Only these messages are read from disk.
+    pub fn recent(&self, limit: usize, skip: usize) -> Result<Vec<SavedMessage>, String> {
+        let connection = self.connect()?;
+        // The inner search uses only the index. Texts and results are read afterwards.
+        let mut stmt = connection.prepare_cached("WITH last AS (SELECT m.rowid AS r,c.updated_at AS u,m.position AS p FROM conversations c JOIN messages m ON m.session_id=c.id WHERE c.agent_id=? ORDER BY u DESC,p DESC LIMIT ? OFFSET ?) SELECT m.id,m.role,m.text,m.status,m.tools,m.created_at FROM last JOIN messages m ON m.rowid=last.r ORDER BY last.u,last.p").map_err(db_error)?;
+        let rows = stmt
+            .query_map(params![self.agent_id, limit as i64, skip as i64], saved)
             .map_err(db_error)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
     }
@@ -357,16 +368,7 @@ impl MemoryStore {
         let connection = self.connect()?;
         let mut statement = connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools,m.created_at FROM message_search s JOIN messages m ON m.rowid=s.rowid JOIN conversations c ON c.id=m.session_id WHERE message_search MATCH ? AND c.agent_id=? ORDER BY bm25(message_search) LIMIT 20").map_err(db_error)?;
         let rows = statement
-            .query_map(params![terms.join(" OR "), &self.agent_id], |r| {
-                Ok(SavedMessage {
-                    id: r.get(0)?,
-                    role: r.get(1)?,
-                    text: r.get(2)?,
-                    status: r.get(3)?,
-                    tools: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
-                    created_at: r.get(5)?,
-                })
-            })
+            .query_map(params![terms.join(" OR "), &self.agent_id], saved)
             .map_err(db_error)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
     }
@@ -505,16 +507,7 @@ impl MemoryStore {
         let connection = self.connect()?;
         let mut statement = connection.prepare("SELECT m.id,m.role,m.text,m.status,m.tools,m.created_at FROM messages m JOIN conversations c ON c.id=m.session_id WHERE c.id=? AND c.agent_id=? ORDER BY m.position LIMIT 500").map_err(db_error)?;
         let rows = statement
-            .query_map(params![session_id, &self.agent_id], |r| {
-                Ok(SavedMessage {
-                    id: r.get(0)?,
-                    role: r.get(1)?,
-                    text: r.get(2)?,
-                    status: r.get(3)?,
-                    tools: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
-                    created_at: r.get(5)?,
-                })
-            })
+            .query_map(params![session_id, &self.agent_id], saved)
             .map_err(db_error)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
     }
@@ -586,6 +579,29 @@ mod tests {
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
         MemoryStore::open(path).unwrap()
+    }
+    #[test]
+    fn reads_only_the_end_of_the_conversation() {
+        let store = store();
+        for i in 0..5 {
+            store
+                .append_turn(&[SavedMessage {
+                    id: format!("m{i}"),
+                    role: "user".into(),
+                    text: format!("texto {i}"),
+                    status: "completed".into(),
+                    tools: vec![],
+                    created_at: 0,
+                }])
+                .unwrap();
+        }
+        let ids = |limit, skip| {
+            let found = store.recent(limit, skip).unwrap();
+            found.into_iter().map(|m| m.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(2, 0), ["m3", "m4"]);
+        assert_eq!(ids(2, 2), ["m1", "m2"]);
+        assert_eq!(ids(9, 0).len(), store.thread().unwrap().len());
     }
     #[test]
     fn finds_messages_and_keeps_the_queue() {

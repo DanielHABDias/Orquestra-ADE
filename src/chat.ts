@@ -17,6 +17,8 @@ import {
 interface Thread {
   messages: Message[];
   loaded: boolean;
+  /** Older messages remain on disk. */
+  more: boolean;
   active: ActiveRun | null;
   acknowledged: boolean;
   stopping: boolean;
@@ -29,6 +31,7 @@ interface Thread {
   /** The request being answered. Closing the app midway keeps it. */
   asked: Waiting | null;
 }
+const PAGE = 120;
 export type AgentState = "waiting" | "working" | "failed" | "unread" | "idle";
 
 export function useChat() {
@@ -41,6 +44,7 @@ export function useChat() {
     (threads[id] ??= {
       messages: [],
       loaded: false,
+      more: false,
       active: null,
       acknowledged: false,
       stopping: false,
@@ -97,14 +101,38 @@ export function useChat() {
       embedding.value = status;
     }
   }
+  /** Opening reads only the end of each conversation, or as much as is already on screen. */
+  async function readEnd(id: string) {
+    const limit = Math.max(PAGE, thread(id).messages.length);
+    const list = await invoke<Message[]>("load_thread", { agentId: id, limit });
+    return { list, more: list.length === limit };
+  }
+  /** Puts older messages before the ones on screen and tells how many came. */
+  async function loadEarlier(id: string, all = false) {
+    const t = thread(id);
+    // The turn in progress may not be saved yet, so two repeated messages may come and are dropped.
+    const skip = Math.max(0, t.messages.length - 2), limit = all ? 10_000 : PAGE;
+    try {
+      const list = await invoke<Message[]>("load_thread", { agentId: id, limit, skip });
+      const known = new Set(t.messages.map((m) => m.id));
+      const older = list.filter((m) => !known.has(m.id));
+      t.messages.unshift(...older);
+      t.more = list.length === limit;
+      return older.length;
+    } catch (cause) {
+      t.error = String(cause);
+      return 0;
+    }
+  }
   async function loadThread(id: string) {
     const t = thread(id);
     if (t.active || t.saving) return;
-    const loaded = await invoke<Message[]>("load_thread", { agentId: id });
+    const { list: loaded, more } = await readEnd(id);
     const waiting = t.loaded ? [] : await invoke<Waiting[]>("load_queue", { agentId: id }).catch(() => []);
     // A run may have started while the history was loading.
     if (t.active || t.saving) return;
     t.messages = loaded;
+    t.more = more;
     t.loaded = true;
     if (waiting.length && !t.queue.length) {
       t.queue = waiting;
@@ -119,11 +147,12 @@ export function useChat() {
     loading.value = !t.loaded;
     try {
       await loadThread(id);
+      loading.value = false;
       await refreshMemory();
     } catch (cause) {
       t.error = String(cause);
     } finally {
-      loading.value = false;
+      if (id === selectedId.value) loading.value = false;
     }
   }
   async function probeLocal() {
@@ -250,9 +279,10 @@ export function useChat() {
     t.acknowledged = false;
     if (!t.loaded)
       try {
-        const loaded = await invoke<Message[]>("load_thread", { agentId: id });
+        const { list: loaded, more } = await readEnd(id);
         const waiting = await invoke<Waiting[]>("load_queue", { agentId: id });
         t.messages = loaded;
+        t.more = more;
         t.loaded = true;
         if (waiting.length) {
           t.queue = [...waiting, ...t.queue];
@@ -282,7 +312,27 @@ export function useChat() {
       keepQueue(id);
     }
     const channel = new Channel<RunEvent>();
+    // Models send a few letters at a time. Joining what arrives in 40 ms avoids redrawing for each.
+    let held: Extract<RunEvent, { type: "delta" }> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      const event = held;
+      held = undefined;
+      if (event) take(event);
+    };
     channel.onmessage = (event) => {
+      if (event.type === "delta") {
+        if (held && event.sequence <= held.sequence) return;
+        held = held ? { ...event, text: held.text + event.text } : event;
+        timer ??= setTimeout(flush, 40);
+        return;
+      }
+      flush();
+      take(event);
+    };
+    const take = (event: RunEvent) => {
       if (disposed || t.active?.runId !== event.runId) return;
       const message = t.messages.find((m) => m.id === event.messageId);
       if (!message || !applyRunEvent(t.active, message, event)) return;
@@ -429,7 +479,7 @@ export function useChat() {
       profiles.value = await invoke<AgentProfile[]>("list_profiles");
       await selectAgent(PRINCIPAL_ID);
       void probeLocal();
-      for (const p of profiles.value) if (!thread(p.id).loaded) await loadThread(p.id);
+      await Promise.all(profiles.value.filter((p) => !thread(p.id).loaded).map((p) => loadThread(p.id)));
     } catch (cause) {
       error.value = String(cause);
     }
@@ -444,7 +494,7 @@ export function useChat() {
     desktop, profiles, selectedId, current, threads, messages, memories, generating, busy, stopping, loading, error,
     memoryError, memoryWorking, profileWorking, profileError, engine, localAvailable, localModels, probing, embedding,
     indexing, finished, stateOf, refreshMemory, refreshProfiles, probeLocal, chooseEngine, send, sendTo, stop,
-    selectAgent, unqueue, resumeQueue, saveProfile, deleteProfile, addMemory, deleteMemory, indexMemory, answerTool,
+    selectAgent, loadEarlier, unqueue, resumeQueue, saveProfile, deleteProfile, addMemory, deleteMemory, indexMemory, answerTool,
   };
 }
 export const chatKey: InjectionKey<ReturnType<typeof useChat>> = Symbol("chat");

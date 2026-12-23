@@ -66,7 +66,7 @@ pub fn prepare(store: &MemoryStore, text: &str) -> Result<Option<(&'static str, 
         return Err("Indique um agente único pelo nome.".into());
     }
     let agent = &matches[0];
-    let thread = store.scoped(&agent.id)?.thread()?;
+    let thread = store.scoped(&agent.id)?.recent(1, 0)?;
     let answer = thread
         .last()
         .filter(|m| m.role == "assistant" && m.status == "completed")

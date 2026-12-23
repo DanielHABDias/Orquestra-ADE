@@ -12,11 +12,14 @@ pub struct EmbeddingStatus {
     pub model: &'static str,
 }
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .no_proxy()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .expect("Cliente de embeddings")
+    static SHARED: crate::http::Shared = crate::http::Shared::new();
+    crate::http::shared(&SHARED, || {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .expect("Cliente de embeddings")
+    })
 }
 pub async fn available() -> bool {
     client()
@@ -72,9 +75,10 @@ struct Source {
 }
 fn candidates(store: &MemoryStore) -> Result<Vec<Source>, String> {
     let conn = store.connect()?;
-    let mut stmt=conn.prepare("SELECT 'note',id,substr(content,1,1200) FROM memories WHERE agent_id=? UNION ALL SELECT 'message',m.id,substr(m.text,1,1200) FROM messages m JOIN conversations c ON c.id=m.session_id WHERE c.agent_id=? AND m.role='user' ORDER BY 2").map_err(|_|"Índice indisponível.")?;
+    // One query finds what is missing, instead of one more for each message ever sent.
+    let mut stmt=conn.prepare("WITH sources(kind,id,body) AS (SELECT 'note',id,substr(content,1,1200) FROM memories WHERE agent_id=?1 UNION ALL SELECT 'message',m.id,substr(m.text,1,1200) FROM conversations c JOIN messages m ON m.session_id=c.id WHERE c.agent_id=?1 AND m.role='user') SELECT s.kind,s.id,s.body FROM sources s LEFT JOIN embeddings e ON e.agent_id=?1 AND e.source_kind=s.kind AND e.source_id=s.id AND e.model=?2 WHERE e.body IS NULL OR e.body<>s.body LIMIT 64").map_err(|_|"Índice indisponível.")?;
     let rows = stmt
-        .query_map(params![store.agent_id(), store.agent_id()], |r| {
+        .query_map(params![store.agent_id(), MODEL], |r| {
             Ok(Source {
                 kind: r.get(0)?,
                 id: r.get(1)?,
@@ -82,18 +86,24 @@ fn candidates(store: &MemoryStore) -> Result<Vec<Source>, String> {
             })
         })
         .map_err(|_| "Índice indisponível.")?;
-    let mut pending = Vec::new();
-    for row in rows {
-        let source = row.map_err(|_| "Índice inválido.")?;
-        let indexed:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM embeddings WHERE agent_id=? AND source_kind=? AND source_id=? AND model=? AND body=?)",params![store.agent_id(),source.kind,source.id,MODEL,source.body],|r|r.get(0)).map_err(|_|"Índice indisponível.")?;
-        if !indexed {
-            pending.push(source);
-            if pending.len() >= 64 {
-                break;
-            }
-        }
+    rows.collect::<Result<_, _>>()
+        .map_err(|_| "Índice inválido.".into())
+}
+/// Vectors are kept as raw numbers. Those saved as text by older versions are still read.
+fn pack(vector: &[f32]) -> Vec<u8> {
+    vector.iter().flat_map(|n| n.to_le_bytes()).collect()
+}
+fn unpack(value: rusqlite::types::ValueRef<'_>) -> Option<Vec<f32>> {
+    use rusqlite::types::ValueRef;
+    match value {
+        ValueRef::Blob(b) if b.len() % 4 == 0 => Some(
+            b.chunks_exact(4)
+                .map(|n| f32::from_le_bytes([n[0], n[1], n[2], n[3]]))
+                .collect(),
+        ),
+        ValueRef::Text(t) => serde_json::from_slice(t).ok(),
+        _ => None,
     }
-    Ok(pending)
 }
 pub async fn index(store: MemoryStore) -> Result<usize, String> {
     if !available().await {
@@ -111,7 +121,7 @@ pub async fn index(store: MemoryStore) -> Result<usize, String> {
         }
         let rows: Vec<_> = batch.iter().cloned().zip(vectors).collect();
         let copy = store.clone();
-        count+=tauri::async_runtime::spawn_blocking(move||->Result<usize,String>{let mut connection=copy.connect()?;let tx=connection.transaction().map_err(|_|"Índice indisponível.")?;let mut saved=0;for(source,vector)in rows{let exists:bool=if source.kind=="note"{tx.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE id=? AND agent_id=?)",params![source.id,copy.agent_id()],|r|r.get(0))}else{tx.query_row("SELECT EXISTS(SELECT 1 FROM messages m JOIN conversations c ON c.id=m.session_id WHERE m.id=? AND c.agent_id=?)",params![source.id,copy.agent_id()],|r|r.get(0))}.map_err(|_|"Fonte indisponível.")?;if !exists{continue;}tx.execute("INSERT INTO embeddings(agent_id,source_kind,source_id,model,body,vector) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,source_kind,source_id,model) DO UPDATE SET body=excluded.body,vector=excluded.vector",params![copy.agent_id(),source.kind,source.id,MODEL,source.body,serde_json::to_string(&vector).map_err(|_|"Vetor inválido.")?]).map_err(|_|"Não foi possível salvar o vetor.")?;saved+=1;}tx.commit().map_err(|_|"Não foi possível salvar o índice.")?;Ok(saved)}).await.map_err(|_|"Indexação interrompida.")??;
+        count+=tauri::async_runtime::spawn_blocking(move||->Result<usize,String>{let mut connection=copy.connect()?;let tx=connection.transaction().map_err(|_|"Índice indisponível.")?;let mut saved=0;for(source,vector)in rows{let exists:bool=if source.kind=="note"{tx.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE id=? AND agent_id=?)",params![source.id,copy.agent_id()],|r|r.get(0))}else{tx.query_row("SELECT EXISTS(SELECT 1 FROM messages m JOIN conversations c ON c.id=m.session_id WHERE m.id=? AND c.agent_id=?)",params![source.id,copy.agent_id()],|r|r.get(0))}.map_err(|_|"Fonte indisponível.")?;if !exists{continue;}tx.execute("INSERT INTO embeddings(agent_id,source_kind,source_id,model,body,vector) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id,source_kind,source_id,model) DO UPDATE SET body=excluded.body,vector=excluded.vector",params![copy.agent_id(),source.kind,source.id,MODEL,source.body,pack(&vector)]).map_err(|_|"Não foi possível salvar o vetor.")?;saved+=1;}tx.commit().map_err(|_|"Não foi possível salvar o índice.")?;Ok(saved)}).await.map_err(|_|"Indexação interrompida.")??;
     }
     Ok(count)
 }
@@ -137,21 +147,19 @@ pub async fn recall(store: MemoryStore, query: String) -> Result<Vec<String>, St
     tauri::async_runtime::spawn_blocking(move || {
         let conn = store.connect()?;
         let mut stmt = conn
-            .prepare("SELECT body,vector FROM embeddings WHERE agent_id=? AND model=? LIMIT 2000")
+            .prepare("SELECT body,vector FROM embeddings WHERE agent_id=? AND model=? ORDER BY rowid DESC LIMIT 5000")
             .map_err(|_| "Índice indisponível.")?;
         let rows = stmt
             .query_map(params![store.agent_id(), MODEL], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                Ok((r.get::<_, String>(0)?, unpack(r.get_ref(1)?)))
             })
             .map_err(|_| "Índice indisponível.")?;
         let mut ranked = Vec::new();
         for row in rows {
-            let (body, json) = row.map_err(|_| "Índice inválido.")?;
-            if let Ok(other) = serde_json::from_str::<Vec<f32>>(&json) {
-                if let Some(score) = cosine(&vector, &other) {
-                    if score > 0.45 {
-                        ranked.push((score, body));
-                    }
+            let (body, other) = row.map_err(|_| "Índice inválido.")?;
+            if let Some(score) = other.and_then(|other| cosine(&vector, &other)) {
+                if score > 0.45 {
+                    ranked.push((score, body));
                 }
             }
         }
@@ -195,6 +203,14 @@ pub async fn status(store: MemoryStore) -> EmbeddingStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reads_vectors_from_both_formats() {
+        use rusqlite::types::ValueRef;
+        let vector = vec![0.5_f32, -1.25];
+        assert_eq!(unpack(ValueRef::Blob(&pack(&vector))), Some(vector.clone()));
+        assert_eq!(unpack(ValueRef::Text(b"[0.5,-1.25]")), Some(vector));
+        assert_eq!(unpack(ValueRef::Blob(&[1, 2, 3])), None);
+    }
     #[test]
     fn similarity_rejects_wrong_dimensions_and_zero_vectors() {
         assert_eq!(cosine(&[1., 0.], &[1., 0.]), Some(1.));

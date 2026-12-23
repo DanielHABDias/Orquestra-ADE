@@ -17,6 +17,7 @@
 - **Colar e arrastar**: imagens copiadas e arquivos soltos na conversa viram anexo. Texto colado maior que o campo também.
 - **Busca rápida** (Ctrl+K, `Palette.vue`): abre agentes, telas e ações, encontra mensagens e manda um pedido ao Atlas. Ctrl+vírgula abre os Ajustes.
 - **Mensagens**: copiar, editar e enviar de novo, tentar de novo após falha, copiar código e horário na conversa. Mensagens anteriores a esta versão não têm horário.
+- **Desempenho**: a abertura lê do disco só as 120 últimas mensagens de cada agente, e o resto quando alguém sobe ou busca. O texto que chega é desenhado a cada 40 ms. `scripts/smoke-assistente.py --bench` mede abertura, memória e uma resposta longa. `--app` compara duas versões.
 - **Conversa longa**: o modelo recebe o fim da conversa e procura o resto com `search_conversation`, que segue a mesma regra de privacidade do histórico. A tela desenha as últimas 60 mensagens e carrega as anteriores ao subir.
 - **Pedido em andamento**: se o aplicativo fechar no meio, o pedido volta na fila pausada. Pedidos com anexo não voltam.
 - **Segredos** (`guard.rs`): chaves, senhas escritas como “senha: x”, códigos de verificação e cartões viram `[oculto]` no histórico e nos resultados enviados ao modelo. Não cobre imagens da tela nem formatos desconhecidos.

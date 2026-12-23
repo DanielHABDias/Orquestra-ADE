@@ -327,7 +327,7 @@ pub fn activity(store: MemoryStore) -> Result<ToolOutput, String> {
         .filter(|profile| profile.id != PRINCIPAL_ID)
         .take(20)
     {
-        let chat = store.scoped(&profile.id)?.thread()?;
+        let chat = store.scoped(&profile.id)?.recent(40, 0)?;
         let recent = chat
             .iter()
             .rev()

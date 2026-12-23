@@ -8,6 +8,7 @@ mod embedding;
 mod export;
 mod folder;
 mod guard;
+mod http;
 mod local;
 mod mcp;
 mod media;
@@ -181,7 +182,7 @@ async fn start_run(
     let prompt = request.prompt.clone();
     let session = request.session_id.clone();
     let (mut notes, history) = memory_call(store.clone(), move |s| {
-        Ok((s.context(&prompt, &session)?, s.thread()?))
+        Ok((s.context(&prompt, &session)?, s.recent(20, 0)?))
     })
     .await?;
     if request.engine == "local" {
@@ -244,10 +245,16 @@ fn agent_file(id: String, store: State<'_, MemoryStore>) -> Result<String, Strin
 #[tauri::command]
 async fn load_thread(
     agent_id: String,
+    limit: Option<usize>,
+    skip: Option<usize>,
     store: State<'_, MemoryStore>,
 ) -> Result<Vec<SavedMessage>, String> {
     memory_call(store.inner().clone(), move |s| {
-        s.scoped(&agent_id)?.thread()
+        let scoped = s.scoped(&agent_id)?;
+        match limit {
+            Some(limit) => scoped.recent(limit.min(10_000), skip.unwrap_or(0)),
+            None => scoped.thread(),
+        }
     })
     .await
 }

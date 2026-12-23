@@ -252,7 +252,7 @@ impl<'a> Desk<'a> {
     }
     /// Recent turns that may leave this computer.
     pub fn history(&self) -> Result<Vec<(String, String)>, String> {
-        let history = self.store.scoped(&self.request.agent_id)?.thread()?;
+        let history = self.store.scoped(&self.request.agent_id)?.recent(200, 0)?;
         // Only the latest attachment comes back, so a follow-up question still finds it.
         let file = history
             .iter()

@@ -12,24 +12,22 @@ import { phaseLabels } from "./call";
 import CallStage from "./CallStage.vue";
 import Dialogs from "./Dialogs.vue";
 import Icon from "./Icon.vue";
-import Markdown from "./markdown";
-import CopyButton from "./CopyButton.vue";
+import MessageItem from "./MessageItem.vue";
 import Palette, { type Command } from "./Palette.vue";
 import Profile from "./Profile.vue";
 import Routines from "./Routines.vue";
 import Settings from "./Settings.vue";
 import Skills from "./Skills.vue";
 import TeamPanel from "./TeamPanel.vue";
-import ToolCard from "./ToolCard.vue";
 import { callKey, useCall } from "./useCall";
 import Workflow from "./Workflow.vue";
-import logo from "./assets/app-icon-rounded.svg";
+import logo from "./assets/app-icon-128.png";
 
 const chat = useChat();
 provide(chatKey, chat);
 const {
   profiles, selectedId, current, threads, messages, generating, busy, stopping, loading, error, profileWorking,
-  profileError, desktop, engine, localModels, stateOf, finished, send, sendTo, stop, selectAgent, saveProfile, unqueue, resumeQueue,
+  profileError, desktop, engine, localModels, stateOf, finished, send, sendTo, stop, selectAgent, saveProfile, unqueue, resumeQueue, loadEarlier,
 } = chat;
 
 // ---------- navegação ----------
@@ -77,6 +75,7 @@ async function openFound(hit: Found) {
   if (selectedId.value !== hit.agentId) return;
   callOpen.value = false;
   follow.value = false;
+  if (more.value && !messages.value.some((m) => m.id === hit.id)) first.value += await loadEarlier(hit.agentId, true);
   const at = messages.value.findIndex((m) => m.id === hit.id);
   if (at >= 0 && at < first.value) first.value = Math.max(0, at - 10);
   await nextTick();
@@ -105,7 +104,7 @@ function preview(agent: AgentProfile) {
   if (agent.draft) return "Rascunho";
   const state = stateLabel[stateOf(agent.id)];
   if (state) return state;
-  const last = threads[agent.id]?.messages.at(-1)?.text.replace(/[#*`>|_]/g, "").replace(/\s+/g, " ").trim();
+  const last = threads[agent.id]?.messages.at(-1)?.text.slice(0, 300).replace(/[#*`>|_]/g, "").replace(/\s+/g, " ").trim();
   return last ? last.slice(0, 80) : agent.id === PRINCIPAL_ID ? "Pronto para ajudar" : agent.description || agent.specialty || "Sem mensagens";
 }
 const attention = computed(() => profiles.value.filter((p) => ["waiting", "failed", "unread"].includes(stateOf(p.id)) && p.id !== selectedId.value).length);
@@ -420,13 +419,19 @@ function keydown(e: KeyboardEvent) {
 /** Long conversations draw only the end. The rest comes when the person goes up. */
 const PAGE = 60;
 const first = ref(0);
+const more = computed(() => !!threads[selectedId.value]?.more);
 const visible = computed(() => messages.value.slice(first.value));
 watch([selectedId, () => threads[selectedId.value]?.loaded], () => (first.value = Math.max(0, messages.value.length - PAGE)), { immediate: true, flush: "sync" });
+const moments = computed(() => visible.value.map((m, i) => momentOf(m.createdAt, visible.value[i - 1]?.createdAt)));
 let growing = false;
 async function showEarlier() {
   const e = thread.value;
   if (!e || growing) return;
   growing = true;
+  const id = selectedId.value;
+  // Older messages come from disk only when someone goes that far.
+  if (!first.value && more.value) first.value += await loadEarlier(id);
+  if (id !== selectedId.value) return void (growing = false);
   const below = e.scrollHeight - e.scrollTop;
   first.value = Math.max(0, first.value - PAGE);
   await nextTick();
@@ -435,13 +440,13 @@ async function showEarlier() {
 }
 function onScroll() {
   const e = thread.value;
-  if (e && e.scrollTop < 80 && first.value) void showEarlier();
+  if (e && e.scrollTop < 80 && (first.value || more.value)) void showEarlier();
   if (e) follow.value = e.scrollHeight - e.scrollTop - e.clientHeight < 90;
 }
 watch(
   () => {
     const message = messages.value.at(-1);
-    return [selectedId.value, messages.value.length, message?.id, message?.text, message?.status, message?.tools?.map((a) => a.status).join()].join("|");
+    return [selectedId.value, messages.value.length, message?.id, message?.text.length, message?.status, message?.tools?.map((a) => a.status).join()].join("|");
   },
   async () => {
     await nextTick();
@@ -516,10 +521,7 @@ watch(
     if (now > before) teamOpen.value = true;
   },
 );
-const teamSummary = (tools: { name: string; status: string }[]) => {
-  const list = tools.filter((a) => a.name === "subagent");
-  return `${list.filter((a) => a.status === "done").length} de ${list.length} subagentes entregaram`;
-};
+const showTeam = () => (teamOpen.value = true);
 
 // ---------- voz, lembretes e rotinas ----------
 const settings = ref<AppSettings>({ assistantMode: false, shareHistory: false, speak: false, city: "", google: false, trackApps: false, wakeOnly: false, notify: true, hotkey: true });
@@ -683,30 +685,10 @@ onUnmounted(() => unlisten.forEach((off) => off()));
               <div v-if="suggestions.length" class="suggestions"><button v-for="s in suggestions" :key="s" :disabled="!desktop" @click="suggest(s)">{{ s }}</button></div>
             </div>
             <div v-else ref="messageList" class="messages" role="log" aria-label="Mensagens">
-              <button v-if="first" type="button" class="quiet-button earlier" @click="showEarlier">Mostrar mensagens anteriores</button>
+              <button v-if="first || more" type="button" class="quiet-button earlier" @click="showEarlier">Mostrar mensagens anteriores</button>
               <template v-for="(message, i) in visible" :key="message.id">
-              <p v-if="momentOf(message.createdAt, visible[i - 1]?.createdAt)" class="moment">{{ momentOf(message.createdAt, visible[i - 1]?.createdAt) }}</p>
-              <article :id="'m-' + message.id" class="message" :class="message.role">
-                <template v-if="message.role === 'assistant'">
-                  <Avatar class="message-avatar" :avatar="current?.avatar ?? 'ceramic'" aria-hidden="true" />
-                  <div class="message-body">
-                    <template v-for="activity in message.tools ?? []" :key="activity.callId"><ToolCard v-if="activity.name !== 'subagent'" :activity="activity" /></template>
-                    <button v-if="message.tools?.some((a) => a.name === 'subagent')" class="team-summary" @click="teamOpen = true">
-                      <Icon name="users" /> {{ teamSummary(message.tools) }} <span>Ver equipe</span>
-                    </button>
-                    <div v-if="message.text" class="bubble-row">
-                      <Markdown class="message-text bubble" :text="message.text" @open="openLink" />
-                      <span v-if="message.status !== 'streaming'" class="message-actions"><CopyButton :text="message.text" label="Copiar resposta" /></span>
-                    </div>
-                    <span v-if="message.status === 'streaming' && !message.tools?.some((a) => a.status === 'pending')" class="typing" role="status"><i></i><i></i><i></i><span class="sr-only">{{ stopping ? "Parando" : "Respondendo" }}</span></span>
-                    <p v-if="message.status === 'cancelled'" class="message-note">Resposta interrompida. Podemos continuar daqui.</p>
-                    <p v-if="message.status === 'failed'" class="message-note failure">A resposta não foi concluída.</p>
-                    <button v-if="repeatable && message.id === messages.at(-1)?.id && message.status !== 'completed'" type="button" class="quiet-button repeat" @click="repeat"><Icon name="refresh" /> Tentar de novo</button>
-                  </div>
-                </template>
-                <span v-if="message.role === 'user'" class="message-actions"><button type="button" class="icon-button reuse" aria-label="Editar e enviar de novo" title="Editar e enviar de novo" @click="reuse(message)"><Icon name="pencil" /></button><CopyButton :text="message.text" label="Copiar mensagem" /></span>
-                <div v-if="message.role === 'user'" class="user-bubble"><span class="sr-only">Você: </span><div class="message-text plain">{{ message.text }}</div></div>
-              </article>
+              <p v-if="moments[i]" class="moment">{{ moments[i] }}</p>
+              <MessageItem :message="message" :avatar="current?.avatar ?? 'ceramic'" :stopping="stopping && message.status === 'streaming'" :repeatable="!!repeatable && first + i === messages.length - 1" @link="openLink" @team="showTeam" @repeat="repeat" @reuse="reuse" />
               </template>
             </div>
           </section>

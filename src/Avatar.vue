@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import ceramic from "./assets/sol-companion.png";
+import ceramic from "./assets/companion-384.png";
 defineProps<{ avatar: string; name?: string }>();
 </script>
 <template>

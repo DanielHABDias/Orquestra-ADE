@@ -431,20 +431,24 @@ async fn open(body: &Value, vault_only: bool) -> Result<reqwest::Response, Strin
             },
         )
     };
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(6))
+    static SHARED: crate::http::Shared = crate::http::Shared::new();
+    let client = crate::http::shared(&SHARED, || {
+        reqwest::Client::builder()
+            .no_proxy()
+            .retry(reqwest::retry::never())
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(6))
+            .pool_idle_timeout(Duration::from_secs(30))
+            .build()
+            .expect("Cliente NIM")
+    });
+    let response = client
+        .post(url)
         .timeout(if test.is_some() {
             Duration::from_secs(2)
         } else {
             Duration::from_secs(90)
         })
-        .build()
-        .map_err(|_| "Cliente NIM indisponível.")?;
-    let response = client
-        .post(url)
         .bearer_auth(token.trim())
         .header("Accept", "text/event-stream")
         .json(body)

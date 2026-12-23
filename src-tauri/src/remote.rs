@@ -27,13 +27,17 @@ pub async fn complete(profile: &AgentProfile, prompt: &str) -> Result<String, St
         .ok()
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| format!("Configure {key_name} para conectar este agente."))?;
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|_| "Cliente da API indisponível.")?;
+    static SHARED: crate::http::Shared = crate::http::Shared::new();
+    let client = crate::http::shared(&SHARED, || {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(60))
+            .pool_idle_timeout(Duration::from_secs(30))
+            .build()
+            .expect("Cliente da API")
+    });
     let instruction = profile.instruction_document();
     let request = if anthropic {
         client
