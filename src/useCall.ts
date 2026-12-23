@@ -19,6 +19,8 @@ export function useCall(chat: ReturnType<typeof useChat>, settings: () => AppSet
   const level = ref(0);
   const heard = ref("");
   const problem = ref("");
+  /** Someone else spoke and was ignored. */
+  const stranger = ref(false);
   const atlas = computed(() => profiles.value.find((p) => p.id === PRINCIPAL_ID));
   const thread = computed(() => threads[PRINCIPAL_ID]);
   const answer = computed(() => {
@@ -104,6 +106,7 @@ export function useCall(chat: ReturnType<typeof useChat>, settings: () => AppSet
 
   function command(text: string) {
     ear.value = "ready";
+    stranger.value = false;
     heard.value = text;
     if (pending.value) {
       const allow = yesOrNo(text);
@@ -173,6 +176,9 @@ export function useCall(chat: ReturnType<typeof useChat>, settings: () => AppSet
             ended();
             void invoke("end_call").catch(() => {});
           }
+        } else if (kind === "stranger") {
+          ear.value = "ready";
+          stranger.value = true;
         } else if (kind === "stop") {
           ear.value = "ready";
           halt();
@@ -200,7 +206,7 @@ export function useCall(chat: ReturnType<typeof useChat>, settings: () => AppSet
     off.forEach((f) => f());
     if (active.value) void end();
   });
-  return { active, intro, starting, muted, phase, level, heard, answer, pending, question, steps, problem, atlas, capable, open, begin, end, mute, halt, reply, say };
+  return { active, intro, starting, muted, phase, level, heard, answer, pending, question, steps, problem, stranger, atlas, capable, open, begin, end, mute, halt, reply, say };
 }
 export type Call = ReturnType<typeof useCall>;
 export const callKey: InjectionKey<Call> = Symbol("call");

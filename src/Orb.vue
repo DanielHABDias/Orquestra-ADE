@@ -34,7 +34,7 @@ function draw(time: number) {
   const sin = Math.sin(turn), cos = Math.cos(turn);
   const flat = points.map((p) => {
     // Neighbours move together, so the sphere ripples instead of breaking apart.
-    const wave = 1 + swell * 0.24 * Math.sin(time / 150 + p.y * 3.2 + p.x * 2.1) + 0.02 * Math.sin(time / 900 + p.seed);
+    const wave = 1 + swell * 0.13 * Math.sin(time / 150 + p.y * 3.2 + p.x * 2.1) + 0.02 * Math.sin(time / 900 + p.seed);
     const x = (p.x * cos + p.z * sin) * wave, z = (p.z * cos - p.x * sin) * wave;
     return { x: SIZE / 2 + x * 104, y: SIZE / 2 + p.y * wave * 104, near: (z + 1.3) / 2.6 };
   });

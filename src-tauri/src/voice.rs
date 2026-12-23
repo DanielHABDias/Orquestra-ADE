@@ -4,8 +4,8 @@
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
-    io::{BufRead, BufReader},
-    process::{Child, Command, Stdio},
+    io::{BufRead, BufReader, Read, Write},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -34,9 +34,64 @@ struct Inner {
     turn: u64,
     /// Inside a call, answer only after the word "Atlas".
     wake_only: bool,
+    /// Voiceprints collected while Atlas learns the owner's voice.
+    samples: Vec<Vec<f32>>,
+}
+/// The natural voice keeps its model loaded, so sentences start without delay.
+struct Mouth {
+    child: Child,
+    input: ChildStdin,
+    done: std::sync::mpsc::Receiver<(u64, bool)>,
+    /// Sentences asked so far. A late answer to a cut sentence must not count for the next one.
+    asked: u64,
+}
+impl Drop for Mouth {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Mouth {
+    fn open() -> Option<Self> {
+        let (python, model) = crate::media::natural_voice()?;
+        let mut child = Command::new(python)
+            .args(["-I", "-u", "-c", include_str!("speak.py")])
+            .arg(model)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let (input, output) = (child.stdin.take()?, child.stdout.take()?);
+        let (tell, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                let mut parts = line.split(' ');
+                let done = parts.next() == Some("done");
+                let id = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                if tell.send((id, done)).is_err() {
+                    break;
+                }
+            }
+        });
+        Some(Self {
+            child,
+            input,
+            done,
+            asked: 0,
+        })
+    }
+    fn say(&mut self, text: &str) -> Option<u64> {
+        self.asked += 1;
+        let id = self.asked;
+        self.order(json!({"id":id,"text":text})).then_some(id)
+    }
+    fn order(&mut self, order: Value) -> bool {
+        writeln!(self.input, "{order}").is_ok()
+    }
 }
 #[derive(Clone, Default)]
-pub struct Voice(Arc<Mutex<Inner>>);
+pub struct Voice(Arc<Mutex<Inner>>, Arc<Mutex<Option<Mouth>>>);
 
 fn now() -> f64 {
     SystemTime::now()
@@ -104,7 +159,19 @@ impl Voice {
             std::mem::take(&mut i.talking)
         });
         if was {
-            let _ = Command::new("spd-say").arg("-C").status();
+            match self.1.lock() {
+                Ok(mut mouth) if mouth.is_some() => {
+                    if !mouth
+                        .as_mut()
+                        .is_some_and(|m| m.order(json!({"stop":true})))
+                    {
+                        *mouth = None;
+                    }
+                }
+                _ => {
+                    let _ = Command::new("spd-say").arg("-C").status();
+                }
+            }
         }
     }
     fn deafen(&self) {
@@ -123,6 +190,54 @@ impl Voice {
         self.deafen();
         let watcher = self.0.lock().ok().and_then(|mut i| i.watcher.take());
         end(watcher);
+    }
+    /// Speaks one sentence with the natural voice and waits. False when it is not available.
+    fn natural(&self, text: &str, cut: u64) -> bool {
+        let id = {
+            let Ok(mut mouth) = self.1.lock() else {
+                return false;
+            };
+            if mouth.is_none() {
+                *mouth = Mouth::open();
+            }
+            let mut id = mouth.as_mut().and_then(|m| m.say(text));
+            // It leaves by itself after a long silence.
+            if id.is_none() && mouth.is_some() {
+                *mouth = Mouth::open();
+                id = mouth.as_mut().and_then(|m| m.say(text));
+            }
+            let Some(id) = id else {
+                *mouth = None;
+                return false;
+            };
+            id
+        };
+        let end = now() + 90.0;
+        loop {
+            if !self.0.lock().is_ok_and(|i| i.cut == cut) {
+                return true;
+            }
+            let answer = match self.1.lock() {
+                Ok(mouth) => match mouth.as_ref() {
+                    Some(m) => m.done.try_recv(),
+                    None => return false,
+                },
+                Err(_) => return false,
+            };
+            match answer {
+                Ok((of, done)) if of == id => return done,
+                Ok(_) => {}
+                Err(std::sync::mpsc::TryRecvError::Empty) if now() < end => {
+                    std::thread::sleep(std::time::Duration::from_millis(15))
+                }
+                Err(_) => {
+                    if let Ok(mut mouth) = self.1.lock() {
+                        *mouth = None;
+                    }
+                    return false;
+                }
+            }
+        }
     }
     fn say(&self, app: &tauri::AppHandle, text: String) {
         let Ok(mut inner) = self.0.lock() else { return };
@@ -155,6 +270,9 @@ impl Voice {
                     },
                     _ => break,
                 };
+                if voice.natural(&next, cut) || !voice.0.lock().is_ok_and(|i| i.cut == cut) {
+                    continue;
+                }
                 let done = Command::new("spd-say")
                     .args(["-w", "-l", "pt-BR", "-r", "10", "--", &next])
                     .stdin(Stdio::null())
@@ -366,8 +484,19 @@ impl Voice {
             .map_err(|_| error)?;
         let pipe = mic.stdout.take().ok_or(error)?;
         let ear = Command::new(python)
-            .args(["-I", "-u", "-c", include_str!("listen.py")])
+            .args(["-I", "-u", "-c"])
+            .arg(concat!(
+                include_str!("voiceprint.py"),
+                include_str!("listen.py")
+            ))
             .arg(model)
+            .args(
+                crate::media::owner_voice()
+                    .filter(|(_, print)| print.is_file())
+                    .map(|(model, print)| [model, print])
+                    .into_iter()
+                    .flatten(),
+            )
             .stdin(pipe)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -569,6 +698,121 @@ pub async fn mute_call(
         voice.hear(&app)
     }
 }
+/// Whether Atlas can tell voices apart, already knows the owner, and which voice it speaks with.
+#[tauri::command]
+pub fn owner_voice() -> Value {
+    let found = crate::media::owner_voice();
+    json!({
+        "available": found.is_some(),
+        "learned": found.is_some_and(|(_, print)| print.is_file()),
+        "natural": crate::media::natural_voice().is_some(),
+    })
+}
+/// Records five seconds of the owner. After the third sample the voiceprint is kept on this computer.
+#[tauri::command]
+pub async fn learn_voice(step: usize, voice: State<'_, Voice>) -> Result<bool, String> {
+    if in_call() {
+        return Err("Encerre a chamada antes de ensinar sua voz.".into());
+    }
+    let (python, _) = crate::media::speech_paths()?;
+    let (model, print) = crate::media::owner_voice().ok_or("O modelo de voz não está instalado.")?;
+    let sample = tauri::async_runtime::spawn_blocking(move || sample(python, model))
+        .await
+        .map_err(|_| "Falha ao gravar.")??
+        .ok_or("Não ouvi bem. Fale a frase inteira, perto do microfone.")?;
+    let mut inner = voice.0.lock().map_err(|_| "Voz indisponível.")?;
+    if step == 0 {
+        inner.samples.clear();
+    }
+    if step != inner.samples.len() {
+        return Err("Comece de novo pela primeira frase.".into());
+    }
+    if inner.samples.iter().any(|s| alike(s, &sample) < 0.3) {
+        return Err("Esta gravação soou como outra voz. Repita a frase sem outros sons por perto.".into());
+    }
+    inner.samples.push(sample);
+    if inner.samples.len() < 3 {
+        return Ok(false);
+    }
+    let owner = average(&std::mem::take(&mut inner.samples));
+    let keep = || -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let part = print.with_extension("part");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&part)?;
+        file.write_all(json!(owner).to_string().as_bytes())?;
+        std::fs::rename(part, &print)
+    };
+    keep().map_err(|_| "Não foi possível guardar sua voz.")?;
+    Ok(true)
+}
+#[tauri::command]
+pub fn forget_voice() -> Result<(), String> {
+    match crate::media::owner_voice() {
+        Some((_, print)) if print.is_file() => {
+            std::fs::remove_file(print).map_err(|_| "Não foi possível apagar sua voz.".into())
+        }
+        _ => Ok(()),
+    }
+}
+fn sample(
+    python: std::path::PathBuf,
+    model: std::path::PathBuf,
+) -> Result<Option<Vec<f32>>, String> {
+    let error = "Não foi possível abrir o microfone.";
+    let mut mic = Command::new("/usr/bin/ffmpeg")
+        .args(["-nostdin", "-loglevel", "error"])
+        .args(source())
+        .args(["-t", "5", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| error)?;
+    let mut audio = Vec::new();
+    let read = mic
+        .stdout
+        .take()
+        .map(|mut out| out.read_to_end(&mut audio));
+    end([mic]);
+    if !matches!(read, Some(Ok(n)) if n > 0) {
+        return Err(error.into());
+    }
+    let mut child = Command::new(python)
+        .args(["-I", "-c"])
+        .arg(concat!(include_str!("voiceprint.py"), include_str!("learn.py")))
+        .arg(model)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Falha ao analisar a voz.")?;
+    if let Some(mut input) = child.stdin.take() {
+        let _ = input.write_all(&audio);
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|_| "Falha ao analisar a voz.")?;
+    serde_json::from_slice(&out.stdout).map_err(|_| "Falha ao analisar a voz.".into())
+}
+fn alike(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+fn average(samples: &[Vec<f32>]) -> Vec<f32> {
+    let mut sum = vec![0.0; samples.first().map_or(0, Vec::len)];
+    for s in samples {
+        for (total, v) in sum.iter_mut().zip(s) {
+            *total += v;
+        }
+    }
+    let size = alike(&sum, &sum).sqrt().max(f32::EPSILON);
+    sum.iter().map(|v| v / size).collect()
+}
+
 #[tauri::command]
 pub fn show_main(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -642,6 +886,12 @@ mod tests {
             Heard::Ignore
         );
         assert_eq!(wake("Pare!", false, true), Heard::Stop);
+    }
+    #[test]
+    fn voiceprints_average_to_unit_length() {
+        let owner = average(&[vec![1.0, 0.0], vec![0.0, 1.0]]);
+        assert!((alike(&owner, &owner) - 1.0).abs() < 1e-5);
+        assert!((alike(&owner, &[1.0, 0.0]) - 0.7071).abs() < 1e-3);
     }
     #[test]
     fn speech_skips_markup() {

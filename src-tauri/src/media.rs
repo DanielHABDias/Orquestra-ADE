@@ -35,6 +35,31 @@ fn app_directory() -> PathBuf {
         .join("orquestra-ade")
 }
 
+/// The optional natural voice of the answers.
+pub(crate) fn natural_voice() -> Option<(PathBuf, PathBuf)> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ORQUESTRA_PLAIN_VOICE").is_some() {
+        return None;
+    }
+    let root = app_directory();
+    let (python, model) = (
+        root.join("speech-venv/bin/python"),
+        root.join("voice/faber.onnx"),
+    );
+    (python.is_file() && model.is_file() && model.with_extension("onnx.json").is_file())
+        .then_some((python, model))
+}
+/// The model that tells voices apart and the owner's voiceprint, which may not exist yet.
+pub(crate) fn owner_voice() -> Option<(PathBuf, PathBuf)> {
+    let root = app_directory();
+    let model = root.join("voice/owner.onnx");
+    let print = std::env::var_os("ORQUESTRA_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("voice"))
+        .join("owner.json");
+    model.is_file().then_some((model, print))
+}
+
 fn input(bytes: &[u8]) -> std::io::Result<File> {
     let mut file = private_file()?;
     file.write_all(bytes)?;

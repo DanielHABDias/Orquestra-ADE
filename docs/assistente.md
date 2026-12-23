@@ -17,6 +17,12 @@
 - **Mudo** encerra o processo do microfone. “Encerrar a chamada” fecha tudo.
 - Com outro programa na frente, uma janela pequena mostra o estado e os botões.
 - Nas Configurações, dá para exigir a palavra “Atlas” em cada pedido.
+- **Voz natural** (`speak.py`): Piper `faber`, com fonemas do `espeak-ng` do sistema. Sem o modelo, usa o `spd-say`.
+- **Voz do dono** (`voiceprint.py`, `learn.py`): três frases geram uma assinatura guardada só no computador, em `voice/owner.json`. Trechos com menos de 0,8 s de fala, como “sim”, não são comparados. É um filtro de conforto, não uma trava de segurança.
+
+```bash
+python3 scripts/install-voices.py
+```
 
 Fora da chamada, pedem confirmação: tela, arquivos, texto copiado, memórias e qualquer ação depois de conteúdo vindo da internet. Texto com possível credencial não volta ao modelo.
 
@@ -34,7 +40,7 @@ Fora da chamada, pedem confirmação: tela, arquivos, texto copiado, memórias e
 
 ## Origem
 
-`assistant.rs`, `agent_loop.rs`, `pilot.*` e `voice.rs` adaptam para Rust e Linux comportamentos do OpenUltron, revisão `655b514d`, Apache-2.0 (`assistant_tools.py`, `pc_control.py`, `pilot_mode.py`, `ultron_brain.py`, `ultron_desktop.py`). Licença e NOTICE em [licenses](licenses/). Agentes e equipes seguem o comportamento do OpenBot com implementação própria, sem código ou arte dele.
+`assistant.rs`, `agent_loop.rs`, `pilot.*` e `voice.rs` adaptam para Rust e Linux comportamentos do OpenUltron, revisão `655b514d`, Apache-2.0 (`assistant_tools.py`, `pc_control.py`, `pilot_mode.py`, `ultron_brain.py`, `ultron_desktop.py`, `voice_id.py`). Licença e NOTICE em [licenses](licenses/). A voz do dono usa o WeSpeaker ResNet34 treinado no VoxCeleb (CC BY 4.0) e a voz natural usa o Piper `faber` (dados CC0). Os modelos não ficam no repositório. Agentes e equipes seguem o comportamento do OpenBot com implementação própria, sem código ou arte dele.
 
 ## Teste
 
@@ -42,4 +48,4 @@ Fora da chamada, pedem confirmação: tela, arquivos, texto copiado, memórias e
 python3 scripts/smoke-assistente.py --call
 ```
 
-Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. `--call` faz uma chamada com fala sintética e `--call --live` usa a assinatura Claude real. `--calculator` opera a Calculadora. Sem opções, cobre equipe, grupo, skills, rotinas, rolagem e telas. Com `--claude`, usa o CLI instalado contra uma API simulada e testa ferramentas, isolamento da pasta e fluxo em paralelo.
+Exige `TAURI_DRIVER` e `WEBKIT_WEBDRIVER`. Usa banco temporário e provedor simulado. `--call` faz uma chamada com fala sintética e `--call --live` usa a assinatura Claude real. `--call --owner` testa a voz do dono e a voz natural. `--calculator` opera a Calculadora. Sem opções, cobre equipe, grupo, skills, rotinas, rolagem e telas. Com `--claude`, usa o CLI instalado contra uma API simulada e testa ferramentas, isolamento da pasta e fluxo em paralelo.

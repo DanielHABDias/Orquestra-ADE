@@ -512,3 +512,6 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent);
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.owner-voice q { display: block; margin-top: 8px; font-size: 16px; line-height: 1.4; }
+.owner-voice .error { color: var(--danger); }
+.owner-actions { display: flex; gap: 8px; flex-shrink: 0; }

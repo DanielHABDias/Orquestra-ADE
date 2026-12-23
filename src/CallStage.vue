@@ -11,7 +11,7 @@ import { callKey } from "./useCall";
 const settings = defineModel<AppSettings>({ required: true });
 defineEmits<{ chat: []; link: [string] }>();
 const call = inject(callKey)!;
-const { active, intro, starting, muted, phase, level, heard, answer, pending, question, steps, problem, atlas, capable } = call;
+const { active, intro, starting, muted, phase, level, heard, answer, pending, question, steps, problem, stranger, atlas, capable } = call;
 const provider = computed(() => (capable.value && atlas.value?.connection === "nim" ? "NVIDIA" : "Anthropic"));
 async function wake(on: boolean) {
   await invoke("set_setting", { key: "call_wake", value: on ? "1" : "0" }).catch((e) => (problem.value = String(e)));
@@ -50,6 +50,7 @@ async function wake(on: boolean) {
         </div>
         <ul v-else-if="steps.length" class="call-steps"><li v-for="s in steps" :key="s.id" :class="s.status"><i></i>{{ s.text }}</li></ul>
         <Markdown v-if="answer?.text && heard && !pending" class="call-answer" :text="answer.text" @open="$emit('link', $event)" />
+        <p v-if="stranger" class="hint" role="status">Ouvi uma voz diferente da sua e ignorei.</p>
         <p v-if="!heard" class="call-tips">Experimente: “abre a calculadora e soma 12 com 30”, “o que está na minha tela?” ou “desce a página”.</p>
         <p v-if="problem" class="error" role="alert">{{ problem }}</p>
       </div>

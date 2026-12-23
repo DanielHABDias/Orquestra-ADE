@@ -6,6 +6,7 @@ import {
   checkClaudeCode, checkCodex, claudeModels, claudeStatus, cliChecking, cliReady, cliSigningIn, cliStatus, signInClaude, codexStatus, nimAvailable, updateNim,
 } from "./connections";
 import { useSharedChat } from "./chat";
+import OwnerVoice from "./OwnerVoice.vue";
 import Icon from "./Icon.vue";
 const settings = defineModel<AppSettings>({ required: true });
 defineProps<{ dark: boolean }>();
@@ -173,13 +174,14 @@ function connectionToggle(event: Event) {
         <span class="switch"><input type="checkbox" class="google-access" :checked="settings.google" @change="toggle('claude_google', !settings.google)" /><span></span></span>
       </label>
       <label class="setting">
-        <span><strong>Ler respostas em voz alta</strong><small>Usa a voz em português do Linux, sem internet.</small></span>
+        <span><strong>Ler respostas em voz alta</strong><small>Usa uma voz deste computador, sem internet.</small></span>
         <span class="switch"><input type="checkbox" :checked="settings.speak" @change="toggle('speak', !settings.speak)" /><span></span></span>
       </label>
       <label class="setting">
         <span><strong>Chamada só com a palavra “Atlas”</strong><small>Na chamada, ele só responde quando você disser “Atlas”. Útil com outras pessoas por perto ou som ligado.</small></span>
         <span class="switch"><input type="checkbox" class="wake-only" :checked="settings.wakeOnly" @change="toggle('call_wake', !settings.wakeOnly)" /><span></span></span>
       </label>
+      <OwnerVoice v-if="desktop" />
       <label class="setting">
         <span><strong>Contar tempo de uso dos aplicativos</strong><small>Guarda neste computador só o nome do programa e os minutos. Depois pergunte “quanto tempo usei cada aplicativo?”.</small></span>
         <span class="switch"><input type="checkbox" class="track-apps" :checked="settings.trackApps" @change="toggle('track_apps', !settings.trackApps)" /><span></span></span>

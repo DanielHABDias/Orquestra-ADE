@@ -4,7 +4,7 @@ Atualizado em 22/12/2026. Código, instalação e `main` estão na mesma versão
 
 ## O que funciona
 
-- **Chamada com o Atlas**: depois de iniciar, tudo o que a pessoa fala vira ação na tela. Janela flutuante sobre os outros programas, “sim” ou “não” por voz, “pare” ou Esc duas vezes para interromper.
+- **Chamada com o Atlas**: depois de iniciar, tudo o que a pessoa fala vira ação na tela. Janela flutuante sobre os outros programas, “sim” ou “não” por voz, “pare” ou Esc duas vezes para interromper. Voz natural offline e reconhecimento da voz do dono (Configurações → Ensinar minha voz).
 - **Atlas**: comandos diretos, ferramentas em cadeia com Claude ou Nemotron, controle de janelas por acessibilidade e por imagem, câmera, notícias, energia, lembretes, pesquisa com fontes e delegação.
 - **Agentes**: `AGENTS.md`, skills importadas, subagentes visíveis, conversa em grupo, rotinas, fluxos com trabalho em paralelo, Claude e Codex em pasta de trabalho.
 - **Interface**: só as áreas internas rolam, conversas em paralelo, painel Equipe, temas claro e escuro, login do Claude nas Configurações.
@@ -13,8 +13,9 @@ Detalhes em [assistente](docs/assistente.md), [integrações](docs/integracoes-a
 
 ## Evidência
 
-- 55 testes Rust e 14 de interface.
+- 56 testes Rust e 14 de interface.
 - Janela real com provedores simulados: `scripts/smoke-assistente.py`, sem opções, com `--calculator`, `--claude` e `--call` (chamada inteira com fala sintética).
+- `--call --owner`: ensina a voz, ignora outra e interrompe a voz natural.
 - Claude real pela assinatura, com `--call --live`: operou a Calculadora e escreveu no Editor de Texto em menos de 10 s cada.
 - CLI real do Claude contra API simulada: ferramentas do Atlas, recusa, pasta de trabalho e isolamento.
 
@@ -29,7 +30,6 @@ Detalhes em [assistente](docs/assistente.md), [integrações](docs/integracoes-a
 ## Próximas melhorias
 
 - Fluxos com ramificação geral.
-- Reconhecer a voz do dono e uma voz natural offline. Os dois precisam baixar modelos.
 - Do OpenUltron, ficaram de fora: Telegram, app Android, navegador próprio, autoedição de código e caça a falhas.
 
 ## Regras
@@ -42,6 +42,12 @@ Detalhes em [assistente](docs/assistente.md), [integrações](docs/integracoes-a
 - OpenUltron é Apache-2.0: portar com atribuição. OpenBot é não comercial: reimplementar, sem copiar código ou arte.
 
 ## Compilar e instalar
+
+Os modelos de voz (90 MB) são opcionais e conferidos por hash:
+
+```bash
+python3 scripts/install-voices.py
+```
 
 ```bash
 npm run tauri -- build --debug --no-bundle

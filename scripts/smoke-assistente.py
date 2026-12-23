@@ -286,6 +286,51 @@ def hold_call(output, mic, spoken, js, command, click, has, wait, check, shot, l
     check(True, 'If the app dies, nothing keeps listening')
 
 
+def owner_call(mic, spoken, js, click, has, wait, check, shot):
+    raw = spoken.parent / 'bin/voz.raw'
+    size = lambda: raw.stat().st_size if raw.is_file() else 0
+    click('.settings-button')
+    wait(lambda: has('.learn-voice'), 'voice settings')
+    click('.learn-voice')
+    for i in range(3):
+        wait(lambda: js("return document.querySelector('.owner-voice')?.textContent.includes('Frase %d de 3')" % (i + 1)), f'sentence {i + 1}')
+        line = js("return document.querySelector('.owner-voice q').textContent")
+        if i == 1:
+            js("document.querySelector('.owner-voice').scrollIntoView({block:'center'})")
+            shot('50-ensinar-voz')
+        click('.record-voice')
+        mic.say(line)
+        wait(lambda: not has('.record-voice[disabled]'), 'recorded', 20)
+    wait(lambda: has('.forget-voice'), 'voiceprint: ' + js("return document.querySelector('.owner-voice').textContent"))
+    shot('51-voz-aprendida')
+    check(True, 'Three sentences teach the owner voice')
+    click('.page-header button')
+    js("localStorage.removeItem('orquestra-call')")
+    click('.call-button')
+    wait(lambda: has('.call-begin'), 'explanation')
+    click('.call-begin')
+    wait(lambda: has('.call-stage.ready'), 'listening', 40)
+    mic.say('Que horas são?')
+    wait(lambda: has('.call-heard'), 'owner heard', 20)
+    wait(lambda: size() > 44100, 'natural voice', 20)
+    wait(lambda: has('.call-stage.ready'), 'quiet', 20)
+    check(not spoken.read_text().replace('[cala]', '').strip(), 'The owner is heard and the natural voice answers')
+    before = js("return document.querySelector('.call-heard').textContent")
+    mic.queue.put(raw.read_bytes())
+    wait(lambda: 'voz diferente' in js("return document.querySelector('.call-stage').textContent"), 'stranger', 20)
+    check(js("return document.querySelector('.call-heard').textContent") == before, 'Another voice is ignored')
+    mic.say('Conte uma história bem comprida.')
+    start = size()
+    wait(lambda: size() > start + 150000, 'long answer', 30)
+    mic.say('Pare!')
+    wait(lambda: has('.call-stage.ready'), 'silence', 12)
+    left = size()
+    time.sleep(1.5)
+    check(size() == left, 'Stop cuts the natural voice at once')
+    shot('52-voz-do-dono')
+    click('.call-round.end')
+
+
 def live_call(js, command, click, has, wait, check, send, last, output):
     wait(lambda: js("return [...document.querySelector('.agent-model').options].some(o=>o.value==='claude-code:sonnet')"), 'Claude option')
     js("localStorage.removeItem('orquestra-call')")
@@ -320,6 +365,7 @@ def main():
     p.add_argument('--claude', action='store_true', help='Drive the installed Claude Code CLI against a local stand-in for its API.')
     p.add_argument('--call', action='store_true', help='Hold a whole voice call with synthetic speech and a silent stand-in for spd-say.')
     p.add_argument('--live', action='store_true', help='With --call, let the real Claude subscription operate the programs.')
+    p.add_argument('--owner', action='store_true', help='With --call, teach the owner voice and use the natural voice.')
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     a, b, session, theme = port(), port(), None, None
@@ -409,6 +455,17 @@ else:
             mic = Mic(temp + '/mic.wav')
             mic.start()
             env |= {'PATH': f"{tools}:{env['PATH']}", 'ORQUESTRA_TEST_AUDIO': temp + '/mic.wav'}
+            if args.owner:
+                (tools / 'aplay').write_text(f'''#!/usr/bin/python3
+import sys, time
+with open({str(tools / 'voz.raw')!r}, 'ab', buffering=0) as f:
+    while data := sys.stdin.buffer.read(4410):
+        f.write(data)
+        time.sleep(len(data) / 44100)
+''')
+                (tools / 'aplay').chmod(0o700)
+            else:
+                env['ORQUESTRA_PLAIN_VOICE'] = '1'
         driver = subprocess.Popen([os.environ['TAURI_DRIVER'], '--port', str(a), '--native-port', str(b), '--native-driver', os.environ['WEBKIT_WEBDRIVER']], cwd=ROOT, stdout=log, stderr=log, env=env)
         try:
             wait(lambda: http('GET', '/status'), 'driver')
@@ -487,6 +544,9 @@ else:
             wait(lambda: js("return [...document.querySelector('.agent-model').options].some(o=>o.value.startsWith('nim:'))"), 'NVIDIA option')
             fill('.agent-model', 'nim:' + MODEL)
             wait(lambda: command('list_profiles')[0]['connection'] == 'nim', 'Atlas on NVIDIA')
+            if args.owner:
+                owner_call(mic, spoken, js, click, has, wait, check, shot)
+                return
             if args.call:
                 hold_call(args.output, mic, spoken, js, command, click, has, wait, check, shot, last)
                 return

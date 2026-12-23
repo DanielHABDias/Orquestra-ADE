@@ -28,6 +28,23 @@ def say(**event):
 HINT = "Atlas, abra a calculadora. Atlas, aumente o volume. Atlas, que horas são? Atlas, me lembre. Pare. Encerrar a chamada."
 model = WhisperModel(sys.argv[1], device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
 bursts = queue.Queue()
+# Optional: the owner's voice model and voiceprint. Without them everyone is heard.
+owner = None
+if len(sys.argv) > 3:
+    try:
+        owner = voice_model(sys.argv[2]), np.array(json.load(open(sys.argv[3])), np.float32)
+    except Exception:
+        say(kind="voice_id_failed")
+
+
+def stranger(audio):
+    """True only when there is enough voice to judge and it is clearly someone else."""
+    if not owner or speech_seconds(audio) < 0.8:
+        return False
+    try:
+        return float(voiceprint(owner[0], audio) @ owner[1]) < 0.3
+    except Exception:
+        return False
 
 
 def split():
@@ -74,6 +91,9 @@ say(kind="ready")
 threading.Thread(target=split, daemon=True).start()
 while (item := bursts.get()) is not None:
     audio, started, ended = item
+    if stranger(audio):
+        say(kind="stranger")
+        continue
     say(kind="thinking")
     segments, _ = model.transcribe(audio, language="pt", beam_size=5, temperature=0.0, vad_filter=False,
                                    condition_on_previous_text=False, without_timestamps=True, hotwords=HINT)
